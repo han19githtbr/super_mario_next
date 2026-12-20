@@ -51,28 +51,37 @@ function drawFluffyCloud(
   ctx.ellipse(0, 7, 25, 9, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Bright layered cloud puffs
+  // Bright layered cloud puffs (separate paths prevent self-intersection notches)
   const cg = ctx.createLinearGradient(0, -10, 0, 10);
   cg.addColorStop(0, '#ffffff');
   cg.addColorStop(1, '#e3f5ff');
   ctx.fillStyle = cg;
-  ctx.beginPath();
-  ctx.ellipse(-13, 3, 12, 8.5, 0, 0, Math.PI * 2);
-  ctx.ellipse(13, 3, 12, 8.5, 0, 0, Math.PI * 2);
-  ctx.ellipse(-4, -2, 12, 10, 0, 0, Math.PI * 2);
-  ctx.ellipse(6, -1, 10.5, 9, 0, 0, Math.PI * 2);
-  ctx.fill();
+  const puffs: Array<[number, number, number, number]> = [
+    [-13, 3, 12, 8.5],
+    [13, 3, 12, 8.5],
+    [-4, -2, 12, 10],
+    [6, -1, 10.5, 9],
+  ];
+  for (const [px, py, rx, ry] of puffs) {
+    ctx.beginPath();
+    ctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // Cute SMW cloud eyes
   if (withEyes) {
     ctx.fillStyle = '#5c9ad1';
     ctx.beginPath();
     ctx.ellipse(-3, 2, 1.4, 2.7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
     ctx.ellipse(4, 2, 1.4, 2.7, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.arc(-3.3, 1.0, 0.55, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
     ctx.arc(3.7, 1.0, 0.55, 0, Math.PI * 2);
     ctx.fill();
   }

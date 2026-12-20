@@ -111,6 +111,7 @@ export class SuperDinoEngine {
   private clearTimer = 0;
   private clearSecret = false;
   private clearBonus = 0;
+  private stageClearTransitioning = false;
   private irisRadius: number | null = null;
   private irisDir: 'open' | 'close' | null = null;
   private afterIris: (() => void) | null = null;
@@ -316,6 +317,8 @@ export class SuperDinoEngine {
 
   public openOverworld(): void {
     this.mode = 'overworld';
+    this.stageClearTransitioning = false;
+    this.afterIris = null;
     this.irisDir = 'open';
     this.irisRadius = 0;
     this.audio.playMusic('overworld');
@@ -323,7 +326,7 @@ export class SuperDinoEngine {
   }
 
   public enterStage(stageId: string): void {
-    if (!this.isNodeUnlocked(stageId)) return;
+    if (!this.isNodeUnlocked(stageId) || this.irisDir === 'close') return;
     this.audio.unlock();
     this.audio.sfx('map_enter');
     this.save.currentNodeId = stageId;
@@ -340,6 +343,10 @@ export class SuperDinoEngine {
 
   public restartCurrentStage(): void {
     this.audio.unlock();
+    this.stageClearTransitioning = false;
+    this.afterIris = null;
+    this.irisDir = null;
+    this.irisRadius = null;
     this.loadStage(this.level.id, false);
     this.mode = 'playing';
     this.audio.playMusic(this.level.music);
@@ -370,8 +377,9 @@ export class SuperDinoEngine {
   }
 
   private triggerIrisClose(cb: () => void): void {
+    if (this.irisDir === 'close') return;
     this.irisDir = 'close';
-    this.irisRadius = 320;
+    this.irisRadius = 560;
     this.afterIris = cb;
   }
 
@@ -536,13 +544,13 @@ export class SuperDinoEngine {
 
     // Iris wipe update
     if (this.irisDir === 'open' && this.irisRadius !== null) {
-      this.irisRadius += dt * 520;
-      if (this.irisRadius >= 340) {
+      this.irisRadius += dt * 760;
+      if (this.irisRadius >= 560) {
         this.irisRadius = null;
         this.irisDir = null;
       }
     } else if (this.irisDir === 'close' && this.irisRadius !== null) {
-      this.irisRadius -= dt * 560;
+      this.irisRadius -= dt * 760;
       if (this.irisRadius <= 0) {
         this.irisRadius = 0;
         this.irisDir = null;
@@ -589,7 +597,8 @@ export class SuperDinoEngine {
       this.clearTimer -= dt;
       this.updateParticles(dt);
       this.updatePopups(dt);
-      if (this.clearTimer <= 0) {
+      if (this.clearTimer <= 0 && !this.stageClearTransitioning) {
+        this.stageClearTransitioning = true;
         if (this.level.id === '1-7') {
           this.mode = 'ending';
           this.emitHud();
@@ -1182,6 +1191,7 @@ export class SuperDinoEngine {
   private completeStage(secret: boolean): void {
     if (this.mode === 'stage_clear') return;
     this.mode = 'stage_clear';
+    this.stageClearTransitioning = false;
     this.clearSecret = secret;
     this.clearBonus = Math.round(this.stageTimeLeft) * 10;
     this.save.score += this.clearBonus;

@@ -81,11 +81,31 @@ export function GameClient() {
     engineRef.current = engine;
     engine.start();
 
-    // Register Service Worker for offline play & Android installability
+    // Register Service Worker & cache all active runtime bundles for full Android offline play
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('/sw.js').catch(() => {
-        // Ignore registration errors in restricted dev contexts
-      });
+      navigator.serviceWorker
+        .register('/sw.js', { scope: '/' })
+        .then(async () => {
+          const reg = await navigator.serviceWorker.ready;
+          const worker = reg.active ?? navigator.serviceWorker.controller;
+          if (!worker) return;
+          const urls = new Set<string>([window.location.href]);
+          document.querySelectorAll('script[src], link[rel="stylesheet"]').forEach((el) => {
+            const src = el.getAttribute('src') || el.getAttribute('href');
+            if (src) urls.add(new URL(src, window.location.origin).href);
+          });
+          if (typeof performance !== 'undefined' && performance.getEntriesByType) {
+            performance.getEntriesByType('resource').forEach((entry) => {
+              if (entry.name.startsWith(window.location.origin)) {
+                urls.add(entry.name);
+              }
+            });
+          }
+          worker.postMessage({ type: 'CACHE_URLS', urls: Array.from(urls) });
+        })
+        .catch(() => {
+          // Ignore registration errors in restricted dev contexts
+        });
     }
 
     // Track standalone mode
@@ -554,9 +574,11 @@ export function GameClient() {
         </p>
         <ul style={{ fontSize: '0.88rem', lineHeight: 1.6, paddingLeft: '1.2rem', color: '#e2e8f0' }}>
           <li>
-            <strong>Android (Chrome / Edge):</strong> toque no menu <strong>⋮</strong> do navegador
-            e escolha <strong>&ldquo;Instalar app&rdquo;</strong> ou{' '}
-            <strong>&ldquo;Adicionar à tela inicial&rdquo;</strong>.
+            <strong>Android (Chrome / Edge):</strong> abra o link <strong>HTTPS</strong> do jogo uma
+            vez com internet, toque no menu <strong>⋮</strong> do navegador e escolha{' '}
+            <strong>&ldquo;Instalar app&rdquo;</strong> ou{' '}
+            <strong>&ldquo;Adicionar à tela inicial&rdquo;</strong>. Depois disso ele abre e salva
+            seu progresso <strong>100% offline</strong>.
           </li>
           <li>
             <strong>Computador (Chrome / Edge):</strong> clique no ícone de instalação na barra de
