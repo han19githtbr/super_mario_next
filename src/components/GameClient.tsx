@@ -224,8 +224,8 @@ export function GameClient() {
       <div ref={cabinetRef} className="cabinet">
         <canvas
           ref={canvasRef}
-          width={VIEW_W}
-          height={VIEW_H}
+          width={VIEW_W * 3}
+          height={VIEW_H * 3}
           className="game-canvas"
           aria-label="Tela do jogo Super Dino World"
         />

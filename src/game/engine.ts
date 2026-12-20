@@ -140,13 +140,22 @@ export class SuperDinoEngine {
   private accum = 0;
   private hudTimer = 0;
   private pausedRendering = false;
+  private resizeObserver: ResizeObserver | null = null;
+  private renderScaleX = 3;
+  private renderScaleY = 3;
 
   constructor(canvas: HTMLCanvasElement, onHudUpdate: (hud: HudSnapshot) => void) {
     this.canvas = canvas;
-    const context = canvas.getContext('2d');
+    const context = canvas.getContext('2d', { alpha: false });
     if (!context) throw new Error('Could not initialize 2D context');
     this.ctx = context;
     this.onHudUpdate = onHudUpdate;
+
+    this.syncCanvasSize();
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.syncCanvasSize());
+      this.resizeObserver.observe(canvas);
+    }
 
     this.save = loadSave();
     this.audio.setMuted(this.save.muted);
@@ -230,7 +239,29 @@ export class SuperDinoEngine {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     this.audio.dispose();
+  }
+
+  private syncCanvasSize(): void {
+    const rect = this.canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const cssW = rect.width > 0 ? rect.width : VIEW_W * 3;
+    const cssH = rect.height > 0 ? rect.height : VIEW_H * 3;
+    // Render at crisp Retina/HD backing resolution (at least 3x = 1440x810, up to 2880px wide)
+    const maxW = 2880;
+    const rawW = Math.round(cssW * dpr);
+    const rawH = Math.round(cssH * dpr);
+    const clampScale = rawW > maxW ? maxW / rawW : 1;
+    const targetW = Math.max(VIEW_W * 3, Math.round(rawW * clampScale));
+    const targetH = Math.max(VIEW_H * 3, Math.round(rawH * clampScale));
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
+    }
+    this.renderScaleX = targetW / VIEW_W;
+    this.renderScaleY = targetH / VIEW_H;
   }
 
   public setPausedRendering(paused: boolean): void {
@@ -1709,19 +1740,39 @@ export class SuperDinoEngine {
   }
 
   private render(): void {
-    const shakeX = this.shakeTimer > 0 ? (Math.random() - 0.5) * this.shakeIntensity * 2 : 0;
-    const shakeY = this.shakeTimer > 0 ? (Math.random() - 0.5) * this.shakeIntensity * 2 : 0;
+    this.ctx.setTransform(this.renderScaleX, 0, 0, this.renderScaleY, 0, 0);
+    this.ctx.imageSmoothingEnabled = true;
+    this.ctx.imageSmoothingQuality = 'high';
+    this.ctx.lineJoin = 'round';
+    this.ctx.lineCap = 'round';
+
+    const rawShakeX = this.shakeTimer > 0 ? (Math.random() - 0.5) * this.shakeIntensity * 2 : 0;
+    const rawShakeY = this.shakeTimer > 0 ? (Math.random() - 0.5) * this.shakeIntensity * 2 : 0;
+    // Snap camera & shake to backing-store pixels so crisp outlines and tile edges never shimmer
+    const snapX = (v: number) => Math.round(v * this.renderScaleX) / this.renderScaleX;
+    const snapY = (v: number) => Math.round(v * this.renderScaleY) / this.renderScaleY;
+    const camX = snapX(this.camX);
+    const camY = snapY(this.camY);
+    const shakeX = snapX(rawShakeX);
+    const shakeY = snapY(rawShakeY);
 
     if (this.mode === 'overworld') {
-      drawOverworld(this.ctx, this.save, this.worldTime, this.mapX, this.mapY, this.save.currentNodeId);
+      drawOverworld(
+        this.ctx,
+        this.save,
+        this.worldTime,
+        snapX(this.mapX),
+        snapY(this.mapY),
+        this.save.currentNodeId
+      );
       return;
     }
 
     drawLevelFrame(
       this.ctx,
       this.level,
-      this.camX,
-      this.camY,
+      camX,
+      camY,
       shakeX,
       shakeY,
       this.worldTime,
