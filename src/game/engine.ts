@@ -9,7 +9,21 @@ import {
   WORLD_MAPS,
 } from './levels';
 import { drawLevelFrame, drawOverworld } from './renderer';
-import { loadSave, persistSave, resetSave } from './storage';
+import {
+  deleteSlot,
+  exportSaveJson,
+  getActiveSlot,
+  importSaveJson,
+  listSaveSlots,
+  loadSave,
+  loadSlot,
+  persistSave,
+  requestPersistentStorage,
+  resetSave,
+  saveToSlot,
+  setActiveSlot,
+  SLOT_LABELS,
+} from './storage';
 import {
   DonutPlatformState,
   EnemyEntity,
@@ -26,6 +40,9 @@ import {
   PlayerState,
   ProjectileEntity,
   SaveData,
+  SavedStageState,
+  SaveSlotId,
+  SaveSlotSummary,
   SwitchColor,
   TILE,
   TileId,
@@ -143,6 +160,9 @@ export class SuperDinoEngine {
   private clearLabel = '';
   private worldUnlockBanner: string | null = null;
   private unlockedWorldTarget: WorldId | null = null;
+  private activeSlot: SaveSlotId = 1;
+  private saveToast: string | null = null;
+  private saveToastTimer = 0;
   private stageClearTransitioning = false;
   private irisRadius: number | null = null;
   private irisDir: 'open' | 'close' | null = null;
@@ -190,7 +210,9 @@ export class SuperDinoEngine {
       this.resizeObserver.observe(canvas);
     }
 
+    this.activeSlot = getActiveSlot();
     this.save = loadSave();
+    requestPersistentStorage();
     this.audio.setMuted(this.save.muted);
 
     const startNode = findWorldNode(this.save.currentNodeId);
@@ -422,10 +444,184 @@ export class SuperDinoEngine {
     this.afterIris = null;
     this.irisDir = null;
     this.irisRadius = null;
+    this.save.savedStage = null;
+    persistSave(this.save);
     this.loadStage(this.level.id, false);
     this.mode = 'playing';
     this.audio.playMusic(this.level.music);
     this.emitHud();
+  }
+
+  private showSaveToast(msg: string): void {
+    this.saveToast = msg;
+    this.saveToastTimer = 2.6;
+    this.emitHud();
+  }
+
+  private captureStageSnapshot(): SavedStageState {
+    const p = this.player;
+    return {
+      levelId: this.level.id,
+      levelCode: this.level.code,
+      levelName: this.level.name,
+      x: Math.round(p.x),
+      y: Math.round(p.y),
+      facing: p.facing,
+      power: p.power,
+      ridingDino: p.ridingDino,
+      dinoHasFire: p.dinoHasFire,
+      checkpointReached: p.checkpointReached,
+      checkpointX: Math.round(p.checkpointX),
+      checkpointY: Math.round(p.checkpointY),
+      timeLeft: Math.max(30, Math.round(this.stageTimeLeft)),
+      dragonCoins: this.stageDragonCoins,
+      hasKey: p.hasKey,
+      savedAt: Date.now(),
+    };
+  }
+
+  public saveCurrentStage(silent = false): boolean {
+    if (this.mode !== 'playing' && this.mode !== 'paused') {
+      persistSave(this.save);
+      if (!silent) {
+        this.audio.sfx('checkpoint');
+        this.showSaveToast(`💾 Progresso salvo no ${SLOT_LABELS[this.activeSlot]}!`);
+      }
+      return true;
+    }
+    if (this.player.dead) return false;
+    const snap = this.captureStageSnapshot();
+    this.save.savedStage = snap;
+    this.save.power = this.player.power;
+    this.save.ridingDino = this.player.ridingDino;
+    this.save.currentNodeId = this.level.id;
+    if (this.level.worldId) this.save.currentWorldId = this.level.worldId;
+    saveToSlot(this.activeSlot, this.save);
+    if (!silent) {
+      this.audio.sfx('checkpoint');
+      this.showSaveToast(`💾 Fase ${snap.levelCode} salva no ${SLOT_LABELS[this.activeSlot]}!`);
+    }
+    return true;
+  }
+
+  public autoSaveOnBackground(): void {
+    if (this.mode === 'playing' || this.mode === 'paused') {
+      this.saveCurrentStage(true);
+    } else if (this.mode === 'overworld') {
+      saveToSlot(this.activeSlot, this.save);
+    }
+  }
+
+  public resumeSavedStage(): void {
+    const snap = this.save.savedStage;
+    if (!snap || !this.isNodeUnlocked(snap.levelId)) {
+      this.openOverworld();
+      return;
+    }
+    this.audio.unlock();
+    this.audio.sfx('map_enter');
+    this.worldUnlockBanner = null;
+    this.save.currentNodeId = snap.levelId;
+    const node = findWorldNode(snap.levelId);
+    if (node.worldId) this.save.currentWorldId = node.worldId;
+    this.save.power = snap.power;
+    this.save.ridingDino = snap.ridingDino;
+
+    this.triggerIrisClose(() => {
+      this.loadStage(snap.levelId, false);
+      const p = this.player;
+      p.x = Math.max(4, Math.min(this.level.width * TILE - p.w - 4, snap.x));
+      p.y = Math.max(8, Math.min(this.level.height * TILE - p.h - 4, snap.y));
+      p.facing = snap.facing;
+      p.power = snap.power;
+      p.h = snap.power === 'small' ? 16 : 26;
+      p.ridingDino = snap.ridingDino;
+      p.dinoHasFire = snap.dinoHasFire;
+      p.checkpointReached = snap.checkpointReached;
+      p.checkpointX = snap.checkpointX;
+      p.checkpointY = snap.checkpointY;
+      p.hasKey = snap.hasKey;
+      p.invulnTimer = 1.2;
+      this.stageTimeLeft = Math.max(30, snap.timeLeft);
+      this.stageDragonCoins = snap.dragonCoins;
+      this.camX = Math.max(0, Math.min(this.level.width * TILE - VIEW_W, p.x - VIEW_W * 0.4));
+      this.camY = Math.max(0, Math.min(this.level.height * TILE - VIEW_H, p.y - VIEW_H * 0.55));
+      this.mode = 'playing';
+      this.audio.playMusic(this.level.music);
+      this.irisDir = 'open';
+      this.irisRadius = 0;
+      this.showSaveToast(`▶ Fase ${snap.levelCode} retomada!`);
+      this.emitHud();
+    });
+  }
+
+  public getSaveSlots(): SaveSlotSummary[] {
+    return listSaveSlots(this.activeSlot);
+  }
+
+  public saveGameToSlot(slot: SaveSlotId): void {
+    this.activeSlot = slot;
+    setActiveSlot(slot);
+    if ((this.mode === 'playing' || this.mode === 'paused') && !this.player.dead) {
+      this.save.savedStage = this.captureStageSnapshot();
+      this.save.power = this.player.power;
+      this.save.ridingDino = this.player.ridingDino;
+      this.save.currentNodeId = this.level.id;
+      if (this.level.worldId) this.save.currentWorldId = this.level.worldId;
+    }
+    saveToSlot(slot, this.save);
+    this.audio.unlock();
+    this.audio.sfx('checkpoint');
+    this.showSaveToast(`💾 Salvo no ${SLOT_LABELS[slot]}!`);
+  }
+
+  public loadSaveSlot(slot: SaveSlotId, resumeStageIfPresent = false): void {
+    this.activeSlot = slot;
+    setActiveSlot(slot);
+    this.save = loadSlot(slot);
+    this.audio.unlock();
+    this.audio.setMuted(this.save.muted);
+    const node = findWorldNode(this.save.currentNodeId);
+    this.save.currentWorldId = node.worldId ?? this.save.currentWorldId ?? 1;
+    this.mapX = node.x;
+    this.mapY = node.y;
+    this.worldUnlockBanner = null;
+    if (resumeStageIfPresent && this.save.savedStage) {
+      this.resumeSavedStage();
+      return;
+    }
+    this.openOverworld();
+    this.showSaveToast(`📂 ${SLOT_LABELS[slot]} carregado!`);
+  }
+
+  public deleteSaveSlot(slot: SaveSlotId): void {
+    deleteSlot(slot);
+    if (slot === this.activeSlot) {
+      this.save = loadSlot(slot);
+      this.save.muted = this.audio.isMuted();
+      this.mapX = getWorldMap(1).nodes[0].x;
+      this.mapY = getWorldMap(1).nodes[0].y;
+    }
+    this.audio.sfx('break');
+    this.showSaveToast(`🗑 ${SLOT_LABELS[slot]} apagado.`);
+  }
+
+  public exportActiveSlotBackup(slot?: SaveSlotId): string {
+    return exportSaveJson(slot ?? this.activeSlot);
+  }
+
+  public importBackupToSlot(slot: SaveSlotId, jsonText: string): { ok: true } | { ok: false; error: string } {
+    const res = importSaveJson(slot, jsonText);
+    if (!res.ok) return res;
+    this.activeSlot = slot;
+    this.save = res.save;
+    const node = findWorldNode(this.save.currentNodeId);
+    this.save.currentWorldId = node.worldId ?? 1;
+    this.mapX = node.x;
+    this.mapY = node.y;
+    this.openOverworld();
+    this.showSaveToast(`✅ Backup importado no ${SLOT_LABELS[slot]}!`);
+    return { ok: true };
   }
 
   public togglePause(): void {
@@ -655,6 +851,13 @@ export class SuperDinoEngine {
     }
 
     if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    if (this.saveToastTimer > 0) {
+      this.saveToastTimer -= dt;
+      if (this.saveToastTimer <= 0) {
+        this.saveToast = null;
+        this.emitHud();
+      }
+    }
 
     // Handle one-shot pause / reserve triggers
     if (this.input.pausePressed) {
@@ -1620,6 +1823,7 @@ export class SuperDinoEngine {
     this.save.dragonCoins[this.level.id] = Math.max(prevDC, this.stageDragonCoins);
     this.save.power = this.player.power;
     this.save.ridingDino = this.player.ridingDino;
+    this.save.savedStage = null;
     persistSave(this.save);
 
     // Check if beating this stage unlocks the next World Map!
@@ -2399,6 +2603,9 @@ export class SuperDinoEngine {
       totalCleared: ALL_STAGE_IDS.filter((id) => this.save.cleared[id]).length,
       totalStages: ALL_STAGE_IDS.length,
       worldUnlockBanner: this.worldUnlockBanner,
+      activeSlot: this.activeSlot,
+      savedStage: this.save.savedStage ?? null,
+      saveToast: this.saveToast,
     });
   }
 }

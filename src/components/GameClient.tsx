@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SuperDinoEngine } from '@/game/engine';
-import { HudSnapshot, InputState, ItemKind, VIEW_H, VIEW_W } from '@/game/types';
+import { HudSnapshot, InputState, ItemKind, SaveSlotId, SaveSlotSummary, VIEW_H, VIEW_W } from '@/game/types';
 import { TouchControls } from './TouchControls';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -56,7 +56,25 @@ const INITIAL_HUD: HudSnapshot = {
   totalCleared: 0,
   totalStages: 24,
   worldUnlockBanner: null,
+  activeSlot: 1,
+  savedStage: null,
+  saveToast: null,
 };
+
+function formatSavedTime(ts: number | null): string {
+  if (!ts) return '';
+  try {
+    const d = new Date(ts);
+    return d.toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
 
 function reserveLabel(kind: ItemKind | null): string {
   switch (kind) {
@@ -85,10 +103,28 @@ export function GameClient() {
   const engineRef = useRef<SuperDinoEngine | null>(null);
   const controlsDialogRef = useRef<HTMLDialogElement | null>(null);
   const installDialogRef = useRef<HTMLDialogElement | null>(null);
+  const saveDialogRef = useRef<HTMLDialogElement | null>(null);
 
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [slots, setSlots] = useState<SaveSlotSummary[]>([]);
+  const [backupText, setBackupText] = useState('');
+  const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [showBackup, setShowBackup] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
+
+  const refreshSlots = useCallback(() => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    setSlots(eng.getSaveSlots());
+  }, []);
+
+  const openSaveDialog = useCallback(() => {
+    refreshSlots();
+    setBackupMsg(null);
+    setShowBackup(false);
+    saveDialogRef.current?.showModal();
+  }, [refreshSlots]);
 
   const applyInput = useCallback((partial: Partial<InputState>) => {
     engineRef.current?.unlockAudio();
@@ -148,11 +184,19 @@ export function GameClient() {
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onAppInstalled);
 
-    // Pause heavy rendering when tab is hidden
+    // Auto-save mid-stage progress on Android app switch / tab lock / close!
     const onVisibility = () => {
+      if (document.hidden) {
+        engine.autoSaveOnBackground();
+      }
       engine.setPausedRendering(document.hidden);
     };
+    const onPageHide = () => {
+      engine.autoSaveOnBackground();
+    };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
 
     // Keyboard bindings (prevent scrolling on arrows/space)
     const keys = new Set<string>();
@@ -169,7 +213,7 @@ export function GameClient() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (controlsDialogRef.current?.open || installDialogRef.current?.open) return;
+      if (controlsDialogRef.current?.open || installDialogRef.current?.open || saveDialogRef.current?.open) return;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
         e.preventDefault();
       }
@@ -232,6 +276,8 @@ export function GameClient() {
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onAppInstalled);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
@@ -336,6 +382,21 @@ export function GameClient() {
               <button
                 type="button"
                 className="icon-btn"
+                aria-label="Salvar jogo"
+                title="Salvar fase agora (memória do navegador / Android)"
+                onClick={() => {
+                  if (hud.mode === 'playing') {
+                    engineRef.current?.saveCurrentStage();
+                  } else {
+                    openSaveDialog();
+                  }
+                }}
+              >
+                💾
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
                 aria-label={hud.muted ? 'Ativar som' : 'Silenciar som'}
                 onClick={() => engineRef.current?.toggleMute()}
               >
@@ -376,12 +437,29 @@ export function GameClient() {
             <div className="cta-row">
               {hasProgress ? (
                 <>
+                  {hud.savedStage ? (
+                    <button
+                      type="button"
+                      className="btn-primary emerald"
+                      onClick={() => engineRef.current?.resumeSavedStage()}
+                    >
+                      ▶ Retomar {hud.savedStage.levelCode}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-primary emerald"
+                      onClick={() => engineRef.current?.continueGame()}
+                    >
+                      ▶ Continuar ({hud.totalCleared}/{hud.totalStages})
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="btn-primary emerald"
-                    onClick={() => engineRef.current?.continueGame()}
+                    className="btn-secondary"
+                    onClick={openSaveDialog}
                   >
-                    ▶ Continuar ({hud.totalCleared}/{hud.totalStages})
+                    💾 Arquivos
                   </button>
                   <button
                     type="button"
@@ -392,13 +470,22 @@ export function GameClient() {
                   </button>
                 </>
               ) : (
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => engineRef.current?.startNewGame()}
-                >
-                  ▶ Jogar Agora
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => engineRef.current?.startNewGame()}
+                  >
+                    ▶ Jogar Agora
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={openSaveDialog}
+                  >
+                    💾 Arquivos
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -470,6 +557,15 @@ export function GameClient() {
               >
                 Entrar
               </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ padding: '0.42rem 0.72rem', fontSize: '0.8rem' }}
+                onClick={openSaveDialog}
+                title="Arquivos salvos (A / B / C)"
+              >
+                💾 Salvar
+              </button>
             </div>
           </>
         )}
@@ -493,6 +589,20 @@ export function GameClient() {
                 onClick={() => engineRef.current?.togglePause()}
               >
                 ▶ Continuar
+              </button>
+              <button
+                type="button"
+                className="btn-primary emerald"
+                onClick={() => engineRef.current?.saveCurrentStage()}
+              >
+                💾 Salvar Fase
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={openSaveDialog}
+              >
+                📂 Arquivos (A/B/C)
               </button>
               <button
                 type="button"
@@ -587,6 +697,9 @@ export function GameClient() {
           </section>
         )}
 
+        {/* Save Toast Notification */}
+        {hud.saveToast && <div className="save-toast">{hud.saveToast}</div>}
+
         {/* Touch Virtual Gamepad for Android / Phones */}
         <TouchControls mode={hud.mode} onInput={applyInput} />
       </div>
@@ -656,6 +769,177 @@ export function GameClient() {
             onClick={() => controlsDialogRef.current?.close()}
           >
             Entendi
+          </button>
+        </div>
+      </dialog>
+
+      {/* Native Save Slots Dialog (3 local browser / Android slots + optional backup) */}
+      <dialog ref={saveDialogRef} className="game-dialog save-dialog" aria-labelledby="save-title">
+        <h2 id="save-title">💾 Arquivos Salvos (Navegador / Android)</h2>
+        <p className="save-note">
+          Seus saves ficam guardados localmente na memória do navegador (incluindo o app instalado
+          no Android). O progresso também é salvo automaticamente ao concluir fases ou ao minimizar
+          o aplicativo.
+        </p>
+
+        <div className="save-slot-list">
+          {slots.map((s) => (
+            <div key={s.slot} className={`save-slot-card ${s.active ? 'active' : ''}`}>
+              <div className="save-slot-head">
+                <strong>
+                  {s.label} {s.active && <span className="slot-badge">ATIVO</span>}
+                </strong>
+                <small>{s.empty ? 'Vazio' : formatSavedTime(s.updatedAt)}</small>
+              </div>
+
+              {s.empty ? (
+                <p className="save-slot-empty">Nenhum progresso salvo ainda neste arquivo.</p>
+              ) : (
+                <div className="save-slot-meta">
+                  <span>🌍 M{s.worldId} · {s.clearedCount}/24 fases</span>
+                  <span>⭐ {s.totalDragonCoins}</span>
+                  <span>❤ {s.lives}</span>
+                  <span>{s.score.toLocaleString('pt-BR')} pts</span>
+                  <span className="slot-switches">
+                    <i className={`sw-dot green ${s.switches.green ? 'on' : ''}`}>!</i>
+                    <i className={`sw-dot yellow ${s.switches.yellow ? 'on' : ''}`}>!</i>
+                    <i className={`sw-dot blue ${s.switches.blue ? 'on' : ''}`}>!</i>
+                    <i className={`sw-dot red ${s.switches.red ? 'on' : ''}`}>!</i>
+                  </span>
+                </div>
+              )}
+
+              {s.savedStage && (
+                <div className="slot-bookmark">
+                  📌 Fase salva: <strong>{s.savedStage.levelCode} — {s.savedStage.levelName}</strong>
+                  <span> ({Math.round(s.savedStage.timeLeft)}s restantes)</span>
+                </div>
+              )}
+
+              <div className="save-slot-actions">
+                <button
+                  type="button"
+                  className="btn-slot save"
+                  onClick={() => {
+                    engineRef.current?.saveGameToSlot(s.slot);
+                    refreshSlots();
+                  }}
+                >
+                  💾 {hud.mode === 'playing' || hud.mode === 'paused' ? 'Salvar Fase Aqui' : 'Salvar Aqui'}
+                </button>
+                {!s.empty && s.savedStage && (
+                  <button
+                    type="button"
+                    className="btn-slot resume"
+                    onClick={() => {
+                      saveDialogRef.current?.close();
+                      engineRef.current?.loadSaveSlot(s.slot, true);
+                    }}
+                  >
+                    ▶ Retomar {s.savedStage.levelCode}
+                  </button>
+                )}
+                {!s.empty && (
+                  <button
+                    type="button"
+                    className="btn-slot load"
+                    onClick={() => {
+                      saveDialogRef.current?.close();
+                      engineRef.current?.loadSaveSlot(s.slot, false);
+                    }}
+                  >
+                    🗺 Mapa
+                  </button>
+                )}
+                {!s.empty && (
+                  <button
+                    type="button"
+                    className="btn-slot del"
+                    onClick={() => {
+                      engineRef.current?.deleteSaveSlot(s.slot);
+                      refreshSlots();
+                    }}
+                    aria-label={`Apagar ${s.label}`}
+                  >
+                    🗑
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="backup-section">
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ width: '100%', fontSize: '0.78rem', padding: '0.4rem 0.7rem' }}
+            onClick={() => {
+              const next = !showBackup;
+              setShowBackup(next);
+              setBackupMsg(null);
+              if (next) {
+                setBackupText(engineRef.current?.exportActiveSlotBackup() ?? '');
+              }
+            }}
+          >
+            {showBackup ? '▲ Ocultar backup manual (PC ↔ Android)' : '⇄ Backup manual (copiar / colar entre PC e Android)'}
+          </button>
+          {showBackup && (
+            <div className="backup-box">
+              <textarea
+                value={backupText}
+                onChange={(e) => setBackupText(e.target.value)}
+                rows={4}
+                aria-label="Código JSON de backup"
+                placeholder="Cole aqui um backup JSON para importar no arquivo ativo..."
+              />
+              <div className="cta-row">
+                <button
+                  type="button"
+                  className="btn-slot load"
+                  onClick={async () => {
+                    const txt = engineRef.current?.exportActiveSlotBackup() ?? '';
+                    setBackupText(txt);
+                    try {
+                      await navigator.clipboard.writeText(txt);
+                      setBackupMsg('✅ Backup copiado! Guarde ou cole no seu celular Android.');
+                    } catch {
+                      setBackupMsg('Código gerado acima — selecione e copie manualmente.');
+                    }
+                  }}
+                >
+                  📋 Copiar Backup
+                </button>
+                <button
+                  type="button"
+                  className="btn-slot save"
+                  onClick={() => {
+                    const target: SaveSlotId = hud.activeSlot;
+                    const res = engineRef.current?.importBackupToSlot(target, backupText);
+                    if (res && !res.ok) {
+                      setBackupMsg(`⚠ ${res.error}`);
+                    } else {
+                      refreshSlots();
+                      setBackupMsg(`✅ Importado para o Arquivo ${target === 1 ? 'A' : target === 2 ? 'B' : 'C'}!`);
+                    }
+                  }}
+                >
+                  📥 Importar no Ativo
+                </button>
+              </div>
+              {backupMsg && <p className="backup-msg">{backupMsg}</p>}
+            </div>
+          )}
+        </div>
+
+        <div className="dialog-actions">
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => saveDialogRef.current?.close()}
+          >
+            Fechar
           </button>
         </div>
       </dialog>

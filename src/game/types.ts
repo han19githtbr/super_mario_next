@@ -354,6 +354,43 @@ export interface InputState {
   reservePressed: boolean;
 }
 
+export type SaveSlotId = 1 | 2 | 3;
+
+export interface SavedStageState {
+  levelId: string;
+  levelCode: string;
+  levelName: string;
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  power: PowerState;
+  ridingDino: boolean;
+  dinoHasFire: boolean;
+  checkpointReached: boolean;
+  checkpointX: number;
+  checkpointY: number;
+  timeLeft: number;
+  dragonCoins: number;
+  hasKey: boolean;
+  savedAt: number;
+}
+
+export interface SaveSlotSummary {
+  slot: SaveSlotId;
+  label: string;
+  empty: boolean;
+  active: boolean;
+  worldId: WorldId;
+  currentNodeId: string;
+  clearedCount: number;
+  totalDragonCoins: number;
+  score: number;
+  lives: number;
+  switches: Record<SwitchColor, boolean>;
+  savedStage: SavedStageState | null;
+  updatedAt: number | null;
+}
+
 export interface SaveData {
   cleared: Record<string, boolean>;
   secretCleared: Record<string, boolean>;
@@ -369,6 +406,8 @@ export interface SaveData {
   currentNodeId: string;
   currentWorldId: WorldId;
   muted: boolean;
+  savedStage?: SavedStageState | null;
+  updatedAt?: number;
 }
 
 export interface WorldMapDef {
@@ -453,4 +492,7 @@ export interface HudSnapshot {
   totalCleared: number;
   totalStages: number;
   worldUnlockBanner: string | null;
+  activeSlot: SaveSlotId;
+  savedStage: SavedStageState | null;
+  saveToast: string | null;
 }

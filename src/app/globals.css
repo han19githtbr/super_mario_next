@@ -708,3 +708,219 @@ dialog.game-dialog h2 {
   gap: 0.5rem;
   margin-top: 0.75rem;
 }
+
+/* =====================================================================
+   SAVE SLOTS MODAL & TOAST (Local Browser / Android PWA)
+   ===================================================================== */
+dialog.save-dialog {
+  width: min(94vw, 520px);
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+
+.save-note {
+  margin: 0 0 0.75rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: #cbd5e1;
+}
+
+.save-slot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.save-slot-card {
+  padding: 0.65rem 0.78rem;
+  border-radius: 12px;
+  background: rgba(10, 16, 40, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+}
+
+.save-slot-card.active {
+  border-color: var(--gold);
+  box-shadow: 0 0 14px rgba(255, 217, 61, 0.2);
+}
+
+.save-slot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.save-slot-head strong {
+  color: #fff6c9;
+  font-size: 0.92rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.save-slot-head small {
+  color: #94a3b8;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.slot-badge {
+  padding: 0.08rem 0.4rem;
+  border-radius: 999px;
+  background: rgba(52, 211, 94, 0.24);
+  border: 1px solid rgba(52, 211, 94, 0.6);
+  color: #86efac;
+  font-size: 0.6rem;
+  letter-spacing: 0.05em;
+}
+
+.save-slot-empty {
+  margin: 0;
+  font-size: 0.78rem;
+  color: #94a3b8;
+  font-style: italic;
+}
+
+.save-slot-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.slot-switches {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.slot-switches .sw-dot {
+  font-style: normal;
+  width: 12px;
+  height: 12px;
+  font-size: 0.55rem;
+}
+
+.slot-bookmark {
+  padding: 0.28rem 0.5rem;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+  font-size: 0.75rem;
+}
+
+.slot-bookmark strong {
+  color: #f0f9ff;
+}
+
+.save-slot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.15rem;
+}
+
+.btn-slot {
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  padding: 0.34rem 0.65rem;
+  font-size: 0.76rem;
+  font-weight: 800;
+  min-block-size: 34px;
+  color: #fff;
+  background: rgba(22, 34, 72, 0.9);
+  transition: filter 100ms ease, transform 90ms ease;
+}
+
+.btn-slot:hover {
+  filter: brightness(1.12);
+  transform: translateY(-1px);
+}
+
+.btn-slot.save {
+  background: linear-gradient(180deg, #ffe359 0%, #e69d00 100%);
+  color: #241200;
+  border-color: #6b4200;
+}
+
+.btn-slot.resume {
+  background: linear-gradient(180deg, #62f582 0%, #1ba640 100%);
+  color: #062b10;
+  border-color: #0f5c23;
+}
+
+.btn-slot.load {
+  background: rgba(30, 64, 145, 0.92);
+  border-color: rgba(147, 197, 253, 0.45);
+}
+
+.btn-slot.del {
+  margin-left: auto;
+  background: rgba(136, 20, 42, 0.85);
+  border-color: rgba(255, 112, 138, 0.45);
+}
+
+.backup-section {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.backup-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.55rem;
+  border-radius: 10px;
+  background: rgba(7, 11, 28, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.backup-box textarea {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: #090e22;
+  color: #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.7rem;
+  padding: 0.45rem;
+  resize: vertical;
+}
+
+.backup-msg {
+  margin: 0;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #86efac;
+  text-align: center;
+}
+
+.save-toast {
+  position: absolute;
+  top: 3.1rem;
+  right: 0.65rem;
+  padding: 0.35rem 0.75rem;
+  border-radius: 10px;
+  background: rgba(12, 18, 44, 0.92);
+  border: 1.5px solid #62f582;
+  color: #d9ffe0;
+  font-size: 0.76rem;
+  font-weight: 800;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  z-index: 12;
+  animation: fadeSlideIn 0.18s ease-out;
+}
+
+@keyframes fadeSlideIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
