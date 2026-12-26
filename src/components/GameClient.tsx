@@ -14,6 +14,17 @@ const INITIAL_HUD: HudSnapshot = {
   mode: 'title',
   levelCode: '1-1',
   levelName: 'Colina Verde',
+  currentWorldId: 1,
+  worldName: 'Ilha dos Dinos',
+  worldSubtitle: 'Colinas, Grutas & Fortaleza de Ignis',
+  worldAccent: '#42e66b',
+  unlockedWorlds: [1],
+  worldProgress: [
+    { id: 1, code: 'M1', name: 'Ilha dos Dinos', cleared: 0, total: 8, unlocked: true, accent: '#42e66b' },
+    { id: 2, code: 'M2', name: 'Planície Donut', cleared: 0, total: 6, unlocked: false, accent: '#ffd93d' },
+    { id: 3, code: 'M3', name: 'Cúpula Celeste', cleared: 0, total: 5, unlocked: false, accent: '#5ce1ff' },
+    { id: 4, code: 'M4', name: 'Estrada Estrela', cleared: 0, total: 5, unlocked: false, accent: '#ff70c8' },
+  ],
   score: 0,
   coins: 0,
   lives: 5,
@@ -22,19 +33,29 @@ const INITIAL_HUD: HudSnapshot = {
   power: 'small',
   reserve: null,
   greenSwitch: false,
+  switches: { green: false, yellow: false, blue: false, red: false },
+  pSwitchTimer: 0,
+  hasKey: false,
+  carryingShell: false,
+  nearDoorLabel: null,
+  nearPipeLabel: null,
   ridingDino: false,
   bossHp: 0,
   bossMaxHp: 0,
+  bossName: 'Rei Ignis',
   muted: false,
   runCharge: 0,
   clearSecret: false,
   clearBonus: 0,
+  clearLabel: 'Fase Concluída!',
   currentNodeName: 'Colina Verde',
   currentNodeCode: '1-1',
+  currentNodeId: '1-1',
   currentNodeCleared: false,
   currentNodeDragonCoins: 0,
   totalCleared: 0,
-  totalStages: 8,
+  totalStages: 24,
+  worldUnlockBanner: null,
 };
 
 function reserveLabel(kind: ItemKind | null): string {
@@ -51,6 +72,8 @@ function reserveLabel(kind: ItemKind | null): string {
       return '1UP';
     case 'egg':
       return '🥚';
+    case 'key':
+      return '🗝';
     default:
       return '—';
   }
@@ -160,6 +183,20 @@ export function GameClient() {
         engine.toggleMute();
         return;
       }
+      if (e.code === 'KeyQ' && !e.repeat) {
+        engine.cycleWorld(-1);
+        return;
+      }
+      if (e.code === 'PageUp' && !e.repeat) {
+        e.preventDefault();
+        engine.cycleWorld(-1);
+        return;
+      }
+      if (e.code === 'PageDown' && !e.repeat) {
+        e.preventDefault();
+        engine.cycleWorld(1);
+        return;
+      }
       if ((e.code === 'Tab' || e.code === 'KeyR') && !e.repeat) {
         e.preventDefault();
         engine.setInputState({ reservePressed: true });
@@ -264,9 +301,19 @@ export function GameClient() {
                       <span style={{ width: `${Math.round(hud.runCharge * 100)}%` }} />
                     </span>
                   </span>
+                  {hud.pSwitchTimer > 0 && (
+                    <span className="hud-pill pswitch">⏱ P {Math.ceil(hud.pSwitchTimer)}s</span>
+                  )}
+                  {hud.hasKey && <span className="hud-pill gold">🗝 CHAVE</span>}
+                  {hud.carryingShell && <span className="hud-pill gold">🐢 CASCO</span>}
                 </>
               )}
-              {hud.greenSwitch && <span className="hud-pill green">! ON</span>}
+              <div className="switch-dots" title="Palácios do Botão !">
+                <span className={`sw-dot green ${hud.switches.green ? 'on' : ''}`}>!</span>
+                <span className={`sw-dot yellow ${hud.switches.yellow ? 'on' : ''}`}>!</span>
+                <span className={`sw-dot blue ${hud.switches.blue ? 'on' : ''}`}>!</span>
+                <span className={`sw-dot red ${hud.switches.red ? 'on' : ''}`}>!</span>
+              </div>
             </div>
 
             {hud.mode === 'playing' && (
@@ -319,11 +366,12 @@ export function GameClient() {
         {/* Title Screen Overlay */}
         {hud.mode === 'title' && (
           <section className="overlay-center">
-            <span className="title-badge">Edição 16-bit • PC &amp; Android</span>
+            <span className="title-badge">Edição Expandida • 4 Mundos &amp; 24 Fases</span>
             <h1 className="game-title">SUPER DINO<br />WORLD</h1>
             <p className="subtitle">
-              8 fases em 5 biomas, mapa-múndi interativo, dinossauro montável, capa voadora,
-              saída secreta, Palácio do Botão Verde e batalha contra o Rei Ignis!
+              4 mapas-múndi, 24 fases em 11 biomas, natação, gelo, Estrada Estrela,
+              portas, canos dourados, P-Switch, 4 Palácios !, carregar cascos, Dry Bones,
+              Chave &amp; Fechadura, Pip montável, capa voadora e 4 chefes épicos!
             </p>
             <div className="cta-row">
               {hasProgress ? (
@@ -368,23 +416,62 @@ export function GameClient() {
           </section>
         )}
 
-        {/* Overworld Stage Selector Bar */}
+        {/* Overworld World Tabs & Stage Selector Bar */}
         {hud.mode === 'overworld' && (
-          <div className="overworld-strip">
-            <strong>
-              {hud.currentNodeCode} — {hud.currentNodeName}
-            </strong>
-            <small>
-              ⭐ {hud.currentNodeDragonCoins}/5 {hud.currentNodeCleared ? '• ✓ Concluída' : ''}
-            </small>
-            <button
-              type="button"
-              className="btn-primary emerald"
-              onClick={() => engineRef.current?.enterStage(hud.currentNodeCode.toLowerCase())}
-            >
-              Entrar
-            </button>
-          </div>
+          <>
+            <nav className="world-tabs" aria-label="Selecionar mapa-múndi">
+              {hud.worldProgress.map((w) => {
+                const active = w.id === hud.currentWorldId;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    className={`world-tab ${active ? 'active' : ''} ${w.unlocked ? '' : 'locked'}`}
+                    style={active ? { borderColor: w.accent, boxShadow: `0 0 12px ${w.accent}66` } : undefined}
+                    disabled={!w.unlocked}
+                    onClick={() => engineRef.current?.switchWorld(w.id)}
+                    title={w.unlocked ? `${w.name} (${w.cleared}/${w.total})` : `Derrote o chefe do Mundo ${w.id - 1} para abrir!`}
+                  >
+                    <strong>{w.unlocked ? w.code : '🔒'}</strong>
+                    <span>
+                      {w.cleared}/{w.total}
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {hud.worldUnlockBanner && (
+              <div className="world-unlock-toast">{hud.worldUnlockBanner}</div>
+            )}
+
+            <div className="overworld-strip">
+              <span
+                style={{
+                  color: hud.worldAccent,
+                  fontWeight: 900,
+                  fontSize: '0.72rem',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.04em',
+                }}
+              >
+                {hud.worldName}
+              </span>
+              <strong>
+                {hud.currentNodeCode} — {hud.currentNodeName}
+              </strong>
+              <small>
+                ⭐ {hud.currentNodeDragonCoins}/5 {hud.currentNodeCleared ? '• ✓ Concluída' : ''}
+              </small>
+              <button
+                type="button"
+                className="btn-primary emerald"
+                onClick={() => engineRef.current?.enterStage(hud.currentNodeId)}
+              >
+                Entrar
+              </button>
+            </div>
+          </>
         )}
 
         {/* Helpful stage hint on desktop */}
@@ -436,7 +523,7 @@ export function GameClient() {
         {hud.mode === 'stage_clear' && (
           <section className="overlay-center" style={{ background: 'rgba(8, 16, 40, 0.35)' }}>
             <span className="title-badge">
-              {hud.clearSecret ? '🌟 Saída Secreta Encontrada!' : '🏆 Fase Concluída!'}
+              {hud.clearSecret ? '🌟 Saída Secreta Encontrada!' : `🏆 ${hud.clearLabel}`}
             </span>
             <h2 className="game-title" style={{ fontSize: 'clamp(1.6rem, 3.5vw, 3rem)' }}>
               +{hud.clearBonus} BÔNUS
@@ -471,10 +558,10 @@ export function GameClient() {
         {/* Victory Ending */}
         {hud.mode === 'ending' && (
           <section className="overlay-center">
-            <span className="title-badge">👑 Campanha Concluída!</span>
+            <span className="title-badge">👑 Todos os 4 Mundos Salvos!</span>
             <h2 className="game-title">PARABÉNS!</h2>
             <p className="subtitle">
-              Você derrotou o Rei Ignis e salvou a Ilha dos Dinos!
+              Você derrotou o Rei Ignis Supremo e libertou todos os 4 reinos da Ilha dos Dinos!
               <br />
               Pontuação: <strong>{hud.score.toLocaleString('pt-BR')}</strong> • Fases:{' '}
               <strong>
@@ -507,16 +594,22 @@ export function GameClient() {
       {/* Concise Desktop Shortcut Strip */}
       <footer className="desktop-footer">
         <span>
-          <kbd>←</kbd> <kbd>→</kbd> / <kbd>A</kbd> <kbd>D</kbd> Mover
+          <kbd>←</kbd> <kbd>→</kbd> Mover
         </span>
         <span>
-          <kbd>Espaço</kbd> / <kbd>Z</kbd> Pular
+          <kbd>↑</kbd> Porta · <kbd>↓</kbd> Cano Dourado
         </span>
         <span>
-          <kbd>X</kbd> / <kbd>Shift</kbd> Correr · Fogo · Língua do Pip
+          <kbd>Espaço</kbd> Pular / Nadar
         </span>
         <span>
-          <kbd>C</kbd> / <kbd>E</kbd> Pulo Giratório
+          <kbd>X</kbd> / <kbd>Shift</kbd> Correr · Segurar Casco · Fogo · Pip
+        </span>
+        <span>
+          <kbd>C</kbd> Giro / Soltar Pip
+        </span>
+        <span>
+          <kbd>Q</kbd> Trocar Mundo
         </span>
         <span>
           <kbd>R</kbd> Reserva
@@ -533,16 +626,18 @@ export function GameClient() {
 
       {/* Native Controls Dialog (dismissible via Esc & Android back gesture) */}
       <dialog ref={controlsDialogRef} className="game-dialog" aria-labelledby="controls-title">
-        <h2 id="controls-title">🎮 Controles</h2>
+        <h2 id="controls-title">🎮 Controles (Super Dino World)</h2>
         <div className="dialog-grid">
           <kbd>← → ↑ ↓ / WASD</kbd>
-          <span>Mover, olhar, navegar no mapa</span>
+          <span>Mover, entrar em portas (↑), descer em canos dourados (↓)</span>
           <kbd>Espaço / Z</kbd>
-          <span>Pular · Planar com a Capa · Entrar na fase</span>
+          <span>Pular · Planar com a Capa · Nadar · Entrar na fase</span>
           <kbd>X / Shift</kbd>
-          <span>Correr · Bola de Fogo · Língua do Pip</span>
+          <span>Correr · Segurar e chutar cascos · Fogo · Capa · Língua do Pip</span>
           <kbd>C / E</kbd>
-          <span>Pulo giratório (quica em espinhos!)</span>
+          <span>Pulo giratório (quica em espinhos / solta o Pip no ar!)</span>
+          <kbd>Q / PgUp / PgDn</kbd>
+          <span>Alternar entre os 4 mundos desbloqueados no mapa</span>
           <kbd>R / Tab</kbd>
           <span>Soltar item guardado na reserva</span>
           <kbd>P / Esc</kbd>

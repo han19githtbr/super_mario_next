@@ -7,6 +7,12 @@ export const DEFAULT_SAVE: SaveData = {
   secretCleared: {},
   dragonCoins: {},
   greenSwitch: false,
+  switches: {
+    green: false,
+    yellow: false,
+    blue: false,
+    red: false,
+  },
   lives: 5,
   coins: 0,
   score: 0,
@@ -14,24 +20,56 @@ export const DEFAULT_SAVE: SaveData = {
   reserve: null,
   ridingDino: false,
   currentNodeId: '1-1',
+  currentWorldId: 1,
   muted: false,
 };
 
 export function loadSave(): SaveData {
-  if (typeof window === 'undefined') return { ...DEFAULT_SAVE };
+  if (typeof window === 'undefined') {
+    return {
+      ...DEFAULT_SAVE,
+      switches: { ...DEFAULT_SAVE.switches },
+      cleared: {},
+      secretCleared: {},
+      dragonCoins: {},
+    };
+  }
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_SAVE };
+    if (!raw) {
+      return {
+        ...DEFAULT_SAVE,
+        switches: { ...DEFAULT_SAVE.switches },
+        cleared: {},
+        secretCleared: {},
+        dragonCoins: {},
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<SaveData>;
+    const green = parsed.switches?.green ?? parsed.greenSwitch ?? false;
     return {
       ...DEFAULT_SAVE,
       ...parsed,
+      greenSwitch: green,
+      switches: {
+        green,
+        yellow: parsed.switches?.yellow ?? false,
+        blue: parsed.switches?.blue ?? false,
+        red: parsed.switches?.red ?? false,
+      },
       cleared: parsed.cleared ?? {},
       secretCleared: parsed.secretCleared ?? {},
       dragonCoins: parsed.dragonCoins ?? {},
+      currentWorldId: parsed.currentWorldId ?? 1,
     };
   } catch {
-    return { ...DEFAULT_SAVE };
+    return {
+      ...DEFAULT_SAVE,
+      switches: { ...DEFAULT_SAVE.switches },
+      cleared: {},
+      secretCleared: {},
+      dragonCoins: {},
+    };
   }
 }
 
@@ -47,6 +85,7 @@ export function persistSave(save: SaveData): void {
 export function resetSave(): SaveData {
   const fresh: SaveData = {
     ...DEFAULT_SAVE,
+    switches: { green: false, yellow: false, blue: false, red: false },
     cleared: {},
     secretCleared: {},
     dragonCoins: {},

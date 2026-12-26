@@ -1,4 +1,4 @@
-import { EnemyEntity, ItemKind, PowerState, TileId } from './types';
+import { EnemyEntity, ItemKind, PowerState, SwitchColor, TileId } from './types';
 
 // =========================================================================
 // SHARED HD DRAWING HELPERS (Crisp Cel-Shaded Vector Pipeline)
@@ -182,8 +182,11 @@ export function drawTile(
   dy: number,
   time: number,
   greenSwitch: boolean,
-  variant = 0
+  variant = 0,
+  switches?: Record<SwitchColor, boolean>,
+  pSwitchActive = false
 ): void {
+  const sw = switches ?? { green: greenSwitch, yellow: false, blue: false, red: false };
   const x = dx;
   const y = dy;
   // Tiny 0.25px bleed prevents anti-aliased hairlines between adjacent solid tiles
@@ -428,29 +431,40 @@ export function drawTile(
       break;
     }
 
-    case TileId.GreenSwitchBlock: {
-      if (greenSwitch) {
+    case TileId.GreenSwitchBlock:
+    case TileId.YellowSwitchBlock:
+    case TileId.BlueSwitchBlock:
+    case TileId.RedSwitchBlock: {
+      const cfg =
+        id === TileId.GreenSwitchBlock
+          ? { active: sw.green, hi: '#9cffad', mid: '#2ed155', lo: '#148a34', stroke: '#0b3816', dash: '#5cf57f', bg: 'rgba(46,209,85,0.14)' }
+          : id === TileId.YellowSwitchBlock
+          ? { active: sw.yellow, hi: '#fff4a3', mid: '#ffd93d', lo: '#c48a0a', stroke: '#4f3300', dash: '#ffe066', bg: 'rgba(255,217,61,0.14)' }
+          : id === TileId.BlueSwitchBlock
+          ? { active: sw.blue, hi: '#a8f0ff', mid: '#2ea8ff', lo: '#0d5ea8', stroke: '#08274d', dash: '#6bd1ff', bg: 'rgba(46,168,255,0.14)' }
+          : { active: sw.red, hi: '#ffb0bd', mid: '#ff425c', lo: '#a6122b', stroke: '#4a0612', dash: '#ff7085', bg: 'rgba(255,66,92,0.14)' };
+      if (cfg.active) {
         rr(ctx, x + 0.5, y + 0.5, 15, 15, 2.6);
         const sg = ctx.createLinearGradient(x, y, x, y + 16);
-        sg.addColorStop(0, '#9cffad');
-        sg.addColorStop(0.35, '#2ed155');
-        sg.addColorStop(1, '#148a34');
-        fillStroke(ctx, sg, '#0b3816', 1);
+        sg.addColorStop(0, cfg.hi);
+        sg.addColorStop(0.35, cfg.mid);
+        sg.addColorStop(1, cfg.lo);
+        fillStroke(ctx, sg, cfg.stroke, 1);
         ctx.font = '900 11px "Trebuchet MS", system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#0d4d1d';
+        ctx.fillStyle = cfg.stroke;
         ctx.fillText('!', x + 8.6, y + 9.0);
         ctx.fillStyle = '#ffffff';
         ctx.fillText('!', x + 8.0, y + 8.4);
         ctx.textBaseline = 'alphabetic';
       } else {
         rr(ctx, x + 1.2, y + 1.2, 13.6, 13.6, 2.4);
-        ctx.fillStyle = 'rgba(46, 209, 85, 0.14)';
+        ctx.fillStyle = cfg.bg;
         ctx.fill();
         ctx.save();
         ctx.setLineDash([2.8, 2.2]);
-        ctx.strokeStyle = '#5cf57f';
+        ctx.strokeStyle = cfg.dash;
         ctx.lineWidth = 1.1;
         ctx.stroke();
         ctx.restore();
@@ -1027,6 +1041,315 @@ export function drawTile(
       break;
     }
 
+    case TileId.SwitchPedestalYellow:
+    case TileId.SwitchPedestalBlue:
+    case TileId.SwitchPedestalRed: {
+      const col =
+        id === TileId.SwitchPedestalYellow
+          ? { hi: '#fff4a3', mid: '#ffd93d', lo: '#b57b00', dark: '#4a2d00' }
+          : id === TileId.SwitchPedestalBlue
+          ? { hi: '#a8f0ff', mid: '#2ea8ff', lo: '#0b5299', dark: '#082040' }
+          : { hi: '#ffb0bd', mid: '#ff425c', lo: '#960e24', dark: '#400610' };
+      const pulse = Math.sin(time * 6) * 0.8;
+      rr(ctx, x - 4, y + 10, 24, 6, 2);
+      fillStroke(ctx, '#475569', '#0f172a', 1);
+      rr(ctx, x - 2, y + 1 + pulse, 20, 10, 4);
+      const pg = ctx.createLinearGradient(x, y, x, y + 11);
+      pg.addColorStop(0, col.hi);
+      pg.addColorStop(0.5, col.mid);
+      pg.addColorStop(1, col.lo);
+      fillStroke(ctx, pg, col.dark, 1.05);
+      ctx.font = '900 9.5px "Trebuchet MS", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('!', x + 8, y + 9 + pulse);
+      break;
+    }
+
+    case TileId.PSwitch: {
+      const bob = Math.sin(time * 5) * 0.5;
+      rr(ctx, x + 1, y + 11, 14, 5, 1.5);
+      fillStroke(ctx, '#64748b', '#0f172a', 0.9);
+      rr(ctx, x + 2.5, y + 4 + bob, 11, 7.5, 2);
+      const bg = ctx.createLinearGradient(x, y + 4, x, y + 12);
+      bg.addColorStop(0, '#85dcff');
+      bg.addColorStop(0.5, '#2589ff');
+      bg.addColorStop(1, '#1246a6');
+      fillStroke(ctx, bg, '#0a1f4d', 0.9);
+      ctx.font = '900 7.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('P', x + 8, y + 10 + bob);
+      break;
+    }
+
+    case TileId.BlueCoinTile: {
+      const spin = Math.abs(Math.cos(time * 5 + dx * 0.2));
+      if (!pSwitchActive) {
+        ctx.save();
+        ctx.globalAlpha = 0.22 + Math.sin(time * 3 + dx) * 0.08;
+        ctx.strokeStyle = '#73dbff';
+        ctx.lineWidth = 1.0;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath();
+        ctx.ellipse(x + 8, y + 8, 4.5, 5.5, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.translate(x + 8, y + 8);
+        ctx.scale(Math.max(0.24, spin), 1);
+        const cg = ctx.createLinearGradient(-4, -6, 4, 6);
+        cg.addColorStop(0, '#d4f8ff');
+        cg.addColorStop(0.5, '#29b6ff');
+        cg.addColorStop(1, '#0b5ca8');
+        ctx.fillStyle = cg;
+        ctx.strokeStyle = '#072a4f';
+        ctx.lineWidth = 0.95;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 5.2, 6.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.fillRect(-1.2, -3.5, 2.2, 6.5);
+        ctx.restore();
+      }
+      break;
+    }
+
+    case TileId.NoteBlock: {
+      const bounce = Math.sin(time * 6 + dx) * 0.5;
+      rr(ctx, x + 0.5, y + 0.5 + bounce, 15, 15, 3);
+      const ng = ctx.createLinearGradient(x, y, x, y + 16);
+      ng.addColorStop(0, '#fff9fb');
+      ng.addColorStop(0.55, '#ffe0ee');
+      ng.addColorStop(1, '#f5a9cc');
+      fillStroke(ctx, ng, '#6b183d', 1.0);
+      ctx.font = '900 10.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#c41e65';
+      ctx.fillText('♪', x + 8, y + 11.8 + bounce);
+      break;
+    }
+
+    case TileId.DonutLift: {
+      rr(ctx, x + 0.5, y + 1, 15, 11, 4.5);
+      const dg = ctx.createLinearGradient(x, y + 1, x, y + 12);
+      dg.addColorStop(0, '#ffd480');
+      dg.addColorStop(0.55, '#e8932c');
+      dg.addColorStop(1, '#9c4e08');
+      fillStroke(ctx, dg, '#3d1c03', 1.0);
+      ctx.fillStyle = '#fff5d1';
+      ctx.beginPath();
+      ctx.ellipse(x + 8, y + 4.5, 5.2, 1.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#3d1c03';
+      ctx.beginPath();
+      ctx.ellipse(x + 8, y + 6.5, 2.2, 1.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case TileId.BillBlaster: {
+      rr(ctx, x + 0.5, y + 0.5, 15, 15, 2);
+      const bg = ctx.createLinearGradient(x, y, x + 16, y);
+      bg.addColorStop(0, '#64748b');
+      bg.addColorStop(0.3, '#334155');
+      bg.addColorStop(0.75, '#0f172a');
+      bg.addColorStop(1, '#1e293b');
+      fillStroke(ctx, bg, '#020617', 1.05);
+      rr(ctx, x - 0.5, y + 4, 3.2, 8, 1);
+      fillStroke(ctx, '#0f172a', '#020617', 0.7);
+      rr(ctx, x + 13.3, y + 4, 3.2, 8, 1);
+      fillStroke(ctx, '#0f172a', '#020617', 0.7);
+      oval(ctx, x + 8, y + 7.5, 3.2, 2.8, '#e2e8f0');
+      oval(ctx, x + 6.9, y + 7.2, 0.85, 0.85, '#0f172a');
+      oval(ctx, x + 9.1, y + 7.2, 0.85, 0.85, '#0f172a');
+      break;
+    }
+
+    case TileId.Door:
+    case TileId.CastleDoor: {
+      rr(ctx, x + 0.5, y - 10, 15, 26, 7);
+      const dg = ctx.createLinearGradient(x, y - 10, x, y + 16);
+      dg.addColorStop(0, id === TileId.CastleDoor ? '#475569' : '#9c5c2e');
+      dg.addColorStop(1, id === TileId.CastleDoor ? '#0f172a' : '#4a250d');
+      fillStroke(ctx, dg, '#120804', 1.15);
+      rr(ctx, x + 3, y - 7, 10, 21, 5);
+      ctx.fillStyle = id === TileId.CastleDoor ? '#1a0c2e' : '#261105';
+      ctx.fill();
+      oval(ctx, x + 11.2, y + 4, 1.4, 1.4, '#ffd93d');
+      break;
+    }
+
+    case TileId.WarpPipeTopL:
+    case TileId.WarpPipeTopR: {
+      if (id === TileId.WarpPipeTopL) {
+        const pg = ctx.createLinearGradient(x, 0, x + 32, 0);
+        pg.addColorStop(0, '#a37100');
+        pg.addColorStop(0.22, '#ffd93d');
+        pg.addColorStop(0.5, '#fff6a8');
+        pg.addColorStop(0.82, '#e6a100');
+        pg.addColorStop(1, '#7a5200');
+        rr(ctx, x - 1, y + 0.5, 34, 11.5, 2);
+        fillStroke(ctx, pg, '#332000', 1.1);
+        rr(ctx, x + 2, y + 12, 28, 4.3, 0.5);
+        fillStroke(ctx, pg, '#332000', 0.9);
+        const arrowY = y - 6 + Math.sin(time * 6) * 1.8;
+        ctx.fillStyle = '#ffe666';
+        ctx.strokeStyle = '#331e00';
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(x + 12, arrowY - 3);
+        ctx.lineTo(x + 20, arrowY - 3);
+        ctx.lineTo(x + 16, arrowY + 2.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case TileId.Keyhole: {
+      const pulse = Math.sin(time * 6) * 0.6;
+      oval(ctx, x + 8, y + 6, 7.2 + pulse * 0.4, 7.2 + pulse * 0.4, 'rgba(255, 230, 80, 0.25)');
+      ctx.fillStyle = '#090910';
+      ctx.strokeStyle = '#ffd93d';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(x + 8, y + 5, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x + 5.8, y + 7);
+      ctx.lineTo(x + 10.2, y + 7);
+      ctx.lineTo(x + 11.5, y + 15);
+      ctx.lineTo(x + 4.5, y + 15);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      break;
+    }
+
+    case TileId.KeyTile: {
+      const bob = Math.sin(time * 5 + dx) * 1.5;
+      ctx.save();
+      ctx.translate(x + 8, y + 8 + bob);
+      oval(ctx, 0, 0, 7.5, 7.5, 'rgba(255, 235, 100, 0.28)');
+      ctx.strokeStyle = '#4f2c00';
+      ctx.lineWidth = 1.0;
+      ctx.fillStyle = '#ffd93d';
+      ctx.beginPath();
+      ctx.arc(-2.5, 0, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      rr(ctx, 0.8, -1.3, 6.4, 2.6, 0.8);
+      fillStroke(ctx, '#ffd93d', '#4f2c00', 0.8);
+      ctx.fillStyle = '#ffd93d';
+      ctx.fillRect(4.2, 1.3, 1.8, 2.8);
+      ctx.fillRect(6.2, 1.3, 1.4, 2.2);
+      oval(ctx, -2.5, 0, 1.4, 1.4, '#4f2c00');
+      ctx.restore();
+      break;
+    }
+
+    case TileId.IceTop: {
+      const ig = ctx.createLinearGradient(0, y, 0, y + 16);
+      ig.addColorStop(0, '#f2fcff');
+      ig.addColorStop(0.38, '#9ae4ff');
+      ig.addColorStop(1, '#3699e0');
+      ctx.fillStyle = ig;
+      ctx.fillRect(x, y, 16 + b, 16 + b);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(x, y + 4.5);
+      for (let i = 0; i < 4; i++) {
+        const sx = x + i * 4;
+        ctx.quadraticCurveTo(sx + 2, y + ((i + variant) % 2 === 0 ? 7.2 : 5.2), sx + 4, y + 4.5);
+      }
+      ctx.lineTo(x + 16 + b, y);
+      ctx.lineTo(x, y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.beginPath();
+      ctx.moveTo(x + 2, y + 14);
+      ctx.lineTo(x + 7, y + 7);
+      ctx.lineTo(x + 9, y + 7);
+      ctx.lineTo(x + 4, y + 14);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
+    case TileId.IceBody: {
+      const ibg = ctx.createLinearGradient(0, y, 0, y + 16);
+      ibg.addColorStop(0, '#3699e0');
+      ibg.addColorStop(1, '#1d5da8');
+      ctx.fillStyle = ibg;
+      ctx.fillRect(x, y, 16 + b, 16 + b);
+      ctx.fillStyle = 'rgba(180, 240, 255, 0.25)';
+      ctx.fillRect(x + 2, y + 2, 12, 2);
+      ctx.fillRect(x + 4, y + 9, 8, 2);
+      break;
+    }
+
+    case TileId.StarRoadTile: {
+      const hue = (time * 65 + x * 0.9 + y * 0.5) % 360;
+      const sg = ctx.createLinearGradient(x, y, x + 16, y + 16);
+      sg.addColorStop(0, `hsl(${hue}, 92%, 72%)`);
+      sg.addColorStop(0.5, `hsl(${(hue + 60) % 360}, 92%, 62%)`);
+      sg.addColorStop(1, `hsl(${(hue + 120) % 360}, 90%, 50%)`);
+      rr(ctx, x + 0.3, y + 0.3, 15.4, 15.4, 2.5);
+      fillStroke(ctx, sg, '#261447', 0.85);
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.font = '900 8px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('★', x + 8, y + 11);
+      break;
+    }
+
+    case TileId.WaterSurface: {
+      const wave = Math.sin(time * 4 + x * 0.14) * 2.2;
+      ctx.fillStyle = 'rgba(160, 240, 255, 0.65)';
+      ctx.beginPath();
+      ctx.moveTo(x, y + 16);
+      ctx.lineTo(x, y + 6 + wave);
+      ctx.quadraticCurveTo(x + 8, y + 2 - wave, x + 16 + b, y + 6 + wave);
+      ctx.lineTo(x + 16 + b, y + 16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.fillRect(x, y + 4.5 + wave, 16 + b, 1.5);
+      break;
+    }
+
+    case TileId.CoralDecor: {
+      ctx.fillStyle = variant % 2 === 0 ? '#ff6b93' : '#ff9f43';
+      ctx.strokeStyle = '#4f1227';
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(x + 6, y + 16);
+      ctx.quadraticCurveTo(x + 2, y + 8, x + 5, y + 3);
+      ctx.quadraticCurveTo(x + 8, y + 8, x + 8, y + 10);
+      ctx.quadraticCurveTo(x + 10, y + 2, x + 13, y + 5);
+      ctx.quadraticCurveTo(x + 14, y + 10, x + 11, y + 16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      break;
+    }
+
+    case TileId.SnowDecor: {
+      celOval(ctx, x + 8, y + 12.2, 5.2, 4.2, '#f2fcff', '#b8e1f5', '#ffffff', 0.7, '#2f5d80');
+      celOval(ctx, x + 8, y + 6.4, 3.6, 3.2, '#ffffff', '#c5e8fa', '#ffffff', 0.7, '#2f5d80');
+      oval(ctx, x + 6.8, y + 5.8, 0.6, 0.6, '#1e293b');
+      oval(ctx, x + 9.2, y + 5.8, 0.6, 0.6, '#1e293b');
+      ctx.fillStyle = '#ff6b2b';
+      ctx.fillRect(x + 7.6, y + 6.5, 2.2, 1.0);
+      break;
+    }
+
     default:
       break;
   }
@@ -1258,6 +1581,28 @@ export function drawItem(
       '#16381c',
       0.84
     );
+    ctx.restore();
+    return;
+  }
+
+  if (kind === 'key') {
+    const bob = Math.sin(time * 5) * 1.3;
+    ctx.save();
+    ctx.translate(cx, cy + bob);
+    oval(ctx, 0, 0, 8, 8, 'rgba(255, 235, 100, 0.3)');
+    ctx.strokeStyle = '#4f2c00';
+    ctx.lineWidth = 1.0;
+    ctx.fillStyle = '#ffd93d';
+    ctx.beginPath();
+    ctx.arc(-2.6, 0, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    rr(ctx, 0.8, -1.4, 6.6, 2.8, 0.9);
+    fillStroke(ctx, '#ffd93d', '#4f2c00', 0.8);
+    ctx.fillStyle = '#ffd93d';
+    ctx.fillRect(4.3, 1.4, 1.8, 2.8);
+    ctx.fillRect(6.2, 1.4, 1.5, 2.2);
+    oval(ctx, -2.6, 0, 1.5, 1.5, '#4f2c00');
     ctx.restore();
   }
 }
@@ -2710,21 +3055,108 @@ export function drawEnemy(
     return;
   }
 
-  if (e.kind === 'boss_ignis') {
-    // MEGA BOSS: King Ignis — Razor-Sharp Cel-Shaded Dragon King!
+  if (e.kind === 'bullet_bill') {
+    celDraw(
+      ctx,
+      () => {
+        ctx.beginPath();
+        ctx.moveTo(-8, -12.5);
+        ctx.lineTo(2.5, -12.5);
+        ctx.quadraticCurveTo(9, -12.5, 9, -6.5);
+        ctx.quadraticCurveTo(9, -0.5, 2.5, -0.5);
+        ctx.lineTo(-8, -0.5);
+        ctx.closePath();
+      },
+      '#24293d',
+      () => {
+        ctx.fillStyle = '#0c0f1a';
+        ctx.fillRect(-9, -4.5, 19, 5);
+        oval(ctx, -1, -10.3, 5.2, 1.4, 'rgba(255,255,255,0.38)');
+      },
+      '#05070d',
+      0.85
+    );
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(2.8, -7.2, 2.2, 1.4, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ff384d';
+    ctx.beginPath();
+    ctx.arc(3.4, -7.0, 0.75, 0, Math.PI * 2);
+    ctx.fill();
+    celOval(ctx, -1.6, -4.0, 2.4, 2.0, '#f1f5f9', '#cbd5e1', '#ffffff', 0.65);
+    ctx.restore();
+    return;
+  }
+
+  if (e.kind === 'cheep') {
+    const fin = Math.sin(time * 12 + e.id) * 0.25;
+    ctx.save();
+    ctx.translate(-6, -7);
+    ctx.rotate(fin);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-5, -4);
+    ctx.lineTo(-5, 4);
+    ctx.closePath();
+    fillStroke(ctx, '#ffbe3d', '#5c2c00', 0.75);
+    ctx.restore();
+    celOval(ctx, 0, -7, 7.2, 5.6, '#ff4757', '#b81428', '#ff9ea6', 0.82);
+    oval(ctx, 1.2, -4.0, 4.4, 2.0, '#fff5dc');
+    drawEye(ctx, 2.8, -8.5, 2.0, 2.3, '#0f172a', 0.2, 0.05);
+    celOval(ctx, 7.0, -5.8, 1.6, 1.4, '#ffd93d', '#c48600', '#fff7b0', 0.65);
+    ctx.save();
+    ctx.translate(-1, -5.5);
+    ctx.rotate(-fin * 1.4);
+    celOval(ctx, -1.5, 0, 2.6, 1.5, '#ffd93d', '#c48600', '#fff7b0', 0.6);
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (e.kind === 'dry_bones') {
+    if (e.state === 'collapsed') {
+      const shake = e.phaseTimer < 1.2 ? Math.sin(time * 42) * 1.4 : 0;
+      ctx.save();
+      ctx.translate(shake, 0);
+      rr(ctx, -7, -4.2, 14, 3.2, 1.5);
+      fillStroke(ctx, '#e2e8f0', '#1e293b', 0.7);
+      celOval(ctx, -1.2, -6.2, 4.4, 3.6, '#f8fafc', '#cbd5e1', '#ffffff', 0.75, '#1e293b');
+      oval(ctx, -2.5, -6.5, 1.0, 1.2, '#0f172a');
+      oval(ctx, 0.3, -6.5, 1.0, 1.2, '#0f172a');
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+    const bob = Math.abs(waddle) * -1.0;
+    celOval(ctx, -3.5 - waddle * 1.5, -2.1, 3.2, 2.0, '#cbd5e1', '#94a3b8', '#f8fafc', 0.65);
+    celOval(ctx, 3.5 + waddle * 1.5, -2.1, 3.2, 2.0, '#cbd5e1', '#94a3b8', '#f8fafc', 0.65);
+    celOval(ctx, -1.5, -10 + bob, 6.2, 7.0, '#64748b', '#334155', '#94a3b8', 0.78);
+    rr(ctx, -6, -11.5 + bob, 8.8, 2.4, 1);
+    fillStroke(ctx, '#f1f5f9', '#1e293b', 0.65);
+    celOval(ctx, 2.8, -15.8 + bob, 5.2, 4.4, '#f8fafc', '#cbd5e1', '#ffffff', 0.8);
+    oval(ctx, 4.6, -16.2 + bob, 1.5, 1.9, '#0f172a');
+    oval(ctx, 4.9, -16.2 + bob, 0.6, 0.6, '#ff5c77');
+    ctx.restore();
+    return;
+  }
+
+  if (e.kind === 'boss_ignis' || e.kind === 'boss_mago' || e.kind === 'boss_gelo') {
     const flash = e.invulnTimer > 0 && Math.floor(e.invulnTimer * 18) % 2 === 0;
     const bob = Math.sin(time * 5.2) * 1.4;
     const breathe = Math.sin(time * 3.8) * 0.025;
     const wag = Math.sin(time * 6) * 2.2;
+    const isMago = e.kind === 'boss_mago';
+    const isGelo = e.kind === 'boss_gelo';
 
-    const scaleMain = flash ? '#ffffff' : '#2bbf46';
-    const scaleHi = flash ? '#ffffff' : '#85f57a';
-    const scaleDark = flash ? '#ffe89e' : '#146926';
-    const shellMain = flash ? '#ff9999' : '#d92638';
-    const shellHi = flash ? '#ffffff' : '#ff7078';
-    const shellDark = flash ? '#ffd166' : '#780e1b';
-    const belly = flash ? '#ffffff' : '#fff0bd';
-    const bellyDark = flash ? '#ffe89e' : '#d9b56c';
+    const scaleMain = flash ? '#ffffff' : isMago ? '#8b5cf6' : isGelo ? '#38bdf8' : '#2bbf46';
+    const scaleHi = flash ? '#ffffff' : isMago ? '#d8b4fe' : isGelo ? '#bae6fd' : '#85f57a';
+    const scaleDark = flash ? '#ffe89e' : isMago ? '#4c1d95' : isGelo ? '#0369a1' : '#146926';
+    const shellMain = flash ? '#ff9999' : isMago ? '#ec4899' : isGelo ? '#1d4ed8' : '#d92638';
+    const shellHi = flash ? '#ffffff' : isMago ? '#fbcfe8' : isGelo ? '#93c5fd' : '#ff7078';
+    const shellDark = flash ? '#ffd166' : isMago ? '#831843' : isGelo ? '#1e3a8a' : '#780e1b';
+    const belly = flash ? '#ffffff' : isMago ? '#fae8ff' : isGelo ? '#e0f2fe' : '#fff0bd';
+    const bellyDark = flash ? '#ffe89e' : isMago ? '#c084fc' : isGelo ? '#7dd3fc' : '#d9b56c';
 
     ctx.save();
     ctx.translate(0, bob);

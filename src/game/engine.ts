@@ -1,8 +1,17 @@
 import { RetroAudio } from './audio';
-import { ALL_STAGE_IDS, buildLevel, WORLD_NODES } from './levels';
+import {
+  ALL_STAGE_IDS,
+  buildLevel,
+  findWorldNode,
+  getWorldMap,
+  isNodeUnlockedGlobal,
+  isWorldUnlocked,
+  WORLD_MAPS,
+} from './levels';
 import { drawLevelFrame, drawOverworld } from './renderer';
 import { loadSave, persistSave, resetSave } from './storage';
 import {
+  DonutPlatformState,
   EnemyEntity,
   FIXED_DT,
   FloatingText,
@@ -17,13 +26,15 @@ import {
   PlayerState,
   ProjectileEntity,
   SaveData,
+  SwitchColor,
   TILE,
   TileId,
   VIEW_H,
   VIEW_W,
+  WorldId,
 } from './types';
 
-function isSolidTile(id: number, greenSwitch: boolean): boolean {
+function isSolidTile(id: number, switches: Record<SwitchColor, boolean>): boolean {
   switch (id) {
     case TileId.GrassTop:
     case TileId.Dirt:
@@ -41,6 +52,8 @@ function isSolidTile(id: number, greenSwitch: boolean): boolean {
     case TileId.PipeTopR:
     case TileId.PipeBodyL:
     case TileId.PipeBodyR:
+    case TileId.WarpPipeTopL:
+    case TileId.WarpPipeTopR:
     case TileId.CastleBrick:
     case TileId.YellowTurnBlock:
     case TileId.WoodLog:
@@ -48,9 +61,20 @@ function isSolidTile(id: number, greenSwitch: boolean): boolean {
     case TileId.GhostWall:
     case TileId.CaveGround:
     case TileId.CaveRock:
+    case TileId.NoteBlock:
+    case TileId.BillBlaster:
+    case TileId.IceTop:
+    case TileId.IceBody:
+    case TileId.StarRoadTile:
       return true;
     case TileId.GreenSwitchBlock:
-      return greenSwitch;
+      return switches.green;
+    case TileId.YellowSwitchBlock:
+      return switches.yellow;
+    case TileId.BlueSwitchBlock:
+      return switches.blue;
+    case TileId.RedSwitchBlock:
+      return switches.red;
     default:
       return false;
   }
@@ -96,6 +120,11 @@ export class SuperDinoEngine {
   private enemies: EnemyEntity[] = [];
   private items: ItemEntity[] = [];
   private platforms: MovingPlatform[] = [];
+  private donuts: DonutPlatformState[] = [];
+  private blasters: Array<{ tx: number; ty: number; timer: number }> = [];
+  private pSwitchSwappedBricks: number[] = [];
+  private pSwitchTimer = 0;
+  private pSwitchTickAccum = 0;
   private projectiles: ProjectileEntity[] = [];
   private particles: Particle[] = [];
   private popups: FloatingText[] = [];
@@ -111,6 +140,9 @@ export class SuperDinoEngine {
   private clearTimer = 0;
   private clearSecret = false;
   private clearBonus = 0;
+  private clearLabel = '';
+  private worldUnlockBanner: string | null = null;
+  private unlockedWorldTarget: WorldId | null = null;
   private stageClearTransitioning = false;
   private irisRadius: number | null = null;
   private irisDir: 'open' | 'close' | null = null;
@@ -161,7 +193,8 @@ export class SuperDinoEngine {
     this.save = loadSave();
     this.audio.setMuted(this.save.muted);
 
-    const startNode = WORLD_NODES.find((n) => n.id === this.save.currentNodeId) ?? WORLD_NODES[0];
+    const startNode = findWorldNode(this.save.currentNodeId);
+    this.save.currentWorldId = startNode.worldId ?? this.save.currentWorldId ?? 1;
     this.mapX = startNode.x;
     this.mapY = startNode.y;
 
@@ -209,6 +242,11 @@ export class SuperDinoEngine {
       checkpointReached: false,
       checkpointX: x,
       checkpointY: y,
+      stompCombo: 0,
+      hasKey: false,
+      capeSpinTimer: 0,
+      swimStrokeTimer: 0,
+      doorCooldown: 0,
     };
   }
 
@@ -304,9 +342,39 @@ export class SuperDinoEngine {
     this.audio.sfx('map_enter');
     this.save = resetSave();
     this.save.muted = this.audio.isMuted();
-    this.mapX = WORLD_NODES[0].x;
-    this.mapY = WORLD_NODES[0].y;
+    this.save.currentWorldId = 1;
+    const first = getWorldMap(1).nodes[0];
+    this.mapX = first.x;
+    this.mapY = first.y;
+    this.worldUnlockBanner = null;
     this.openOverworld();
+  }
+
+  public switchWorld(worldId: WorldId): void {
+    if (!isWorldUnlocked(worldId, this.save)) {
+      this.audio.sfx('bump');
+      return;
+    }
+    this.audio.unlock();
+    this.audio.sfx('map_move');
+    const world = getWorldMap(worldId);
+    this.save.currentWorldId = worldId;
+    this.save.currentNodeId = world.entryNodeId;
+    const entry = findWorldNode(world.entryNodeId);
+    this.mapX = entry.x;
+    this.mapY = entry.y;
+    this.worldUnlockBanner = null;
+    persistSave(this.save);
+    this.emitHud();
+  }
+
+  public cycleWorld(delta: number): void {
+    const order: WorldId[] = [1, 2, 3, 4];
+    const unlocked = order.filter((w) => isWorldUnlocked(w, this.save));
+    if (unlocked.length <= 1) return;
+    const idx = unlocked.indexOf(this.save.currentWorldId);
+    const next = unlocked[(idx + delta + unlocked.length) % unlocked.length];
+    this.switchWorld(next);
   }
 
   public continueGame(): void {
@@ -321,6 +389,10 @@ export class SuperDinoEngine {
     this.afterIris = null;
     this.irisDir = 'open';
     this.irisRadius = 0;
+    const cur = findWorldNode(this.save.currentNodeId);
+    if (cur.worldId) this.save.currentWorldId = cur.worldId;
+    this.mapX = cur.x;
+    this.mapY = cur.y;
     this.audio.playMusic('overworld');
     this.emitHud();
   }
@@ -329,7 +401,10 @@ export class SuperDinoEngine {
     if (!this.isNodeUnlocked(stageId) || this.irisDir === 'close') return;
     this.audio.unlock();
     this.audio.sfx('map_enter');
+    this.worldUnlockBanner = null;
     this.save.currentNodeId = stageId;
+    const node = findWorldNode(stageId);
+    if (node.worldId) this.save.currentWorldId = node.worldId;
     persistSave(this.save);
     this.triggerIrisClose(() => {
       this.loadStage(stageId, false);
@@ -384,15 +459,7 @@ export class SuperDinoEngine {
   }
 
   private isNodeUnlocked(nodeId: string): boolean {
-    if (nodeId === '1-1') return true;
-    if (nodeId === '1-2') return !!this.save.cleared['1-1'];
-    if (nodeId === 'p-1') return !!this.save.secretCleared['1-2'];
-    if (nodeId === '1-3') return !!this.save.cleared['1-2'];
-    if (nodeId === '1-4') return !!this.save.cleared['1-3'];
-    if (nodeId === '1-5') return !!this.save.cleared['1-4'];
-    if (nodeId === '1-6') return !!this.save.cleared['1-5'];
-    if (nodeId === '1-7') return !!this.save.cleared['1-6'];
-    return false;
+    return isNodeUnlockedGlobal(nodeId, this.save);
   }
 
   private loadStage(id: string, useCheckpoint: boolean): void {
@@ -413,6 +480,20 @@ export class SuperDinoEngine {
     this.projectiles = [];
     this.particles = [];
     this.popups = [];
+    this.pSwitchTimer = 0;
+    this.pSwitchSwappedBricks = [];
+    this.donuts = [];
+    this.blasters = [];
+    for (let y = 0; y < this.level.height; y++) {
+      for (let x = 0; x < this.level.width; x++) {
+        const tid = this.level.tiles[y * this.level.width + x];
+        if (tid === TileId.DonutLift) {
+          this.donuts.push({ tx: x, ty: y, x: x * TILE, y: y * TILE, state: 'idle', timer: 0, vy: 0 });
+        } else if (tid === TileId.BillBlaster) {
+          this.blasters.push({ tx: x, ty: y, timer: 1.5 + (x % 3) * 0.7 });
+        }
+      }
+    }
     this.platforms = this.level.platforms.map((p) => ({
       x: p.x * TILE,
       y: p.y * TILE,
@@ -436,15 +517,28 @@ export class SuperDinoEngine {
 
   private makeEnemy(kind: EnemyEntity['kind'], x: number, y: number, dir = -1): EnemyEntity {
     const id = this.nextId++;
-    const isBoss = kind === 'boss_ignis';
+    const isBoss = kind === 'boss_ignis' || kind === 'boss_mago' || kind === 'boss_gelo';
     const isThwomp = kind === 'thwomp';
-    const isTall = kind === 'turtle_green' || kind === 'turtle_red' || kind === 'flyer' || kind === 'piranha';
+    const isTall =
+      kind === 'turtle_green' ||
+      kind === 'turtle_red' ||
+      kind === 'flyer' ||
+      kind === 'piranha' ||
+      kind === 'dry_bones';
+    const bossHp = kind === 'boss_ignis' && this.level.id === '4-4' ? 7 : isBoss ? 6 : 1;
     return {
       id,
       kind,
       x,
       y,
-      vx: kind === 'boo' || isThwomp || kind === 'piranha' || kind === 'lava_bubble' ? 0 : (dir || -1) * 32,
+      vx:
+        kind === 'boo' || isThwomp || kind === 'piranha' || kind === 'lava_bubble'
+          ? 0
+          : kind === 'bullet_bill'
+          ? (dir || -1) * 135
+          : kind === 'cheep'
+          ? (dir || -1) * 42
+          : (dir || -1) * 32,
       vy: 0,
       w: isBoss ? 36 : isThwomp ? 28 : 14,
       h: isBoss ? 38 : isThwomp ? 28 : isTall ? 20 : 14,
@@ -457,8 +551,8 @@ export class SuperDinoEngine {
       shell: false,
       shellMoving: false,
       carried: false,
-      hp: isBoss ? 5 : 1,
-      maxHp: isBoss ? 5 : 1,
+      hp: bossHp,
+      maxHp: bossHp,
       phaseTimer: 0,
       state: 'idle',
       animTime: 0,
@@ -599,9 +693,19 @@ export class SuperDinoEngine {
       this.updatePopups(dt);
       if (this.clearTimer <= 0 && !this.stageClearTransitioning) {
         this.stageClearTransitioning = true;
-        if (this.level.id === '1-7') {
+        if (this.level.id === '4-4') {
           this.mode = 'ending';
           this.emitHud();
+        } else if (this.unlockedWorldTarget) {
+          const targetWorld = this.unlockedWorldTarget;
+          this.unlockedWorldTarget = null;
+          this.triggerIrisClose(() => {
+            this.switchWorld(targetWorld);
+            this.openOverworld();
+            this.worldUnlockBanner = `🌟 ${getWorldMap(targetWorld).name.toUpperCase()} DESBLOQUEADO!`;
+            this.audio.sfx('world_unlock');
+            this.emitHud();
+          });
         } else {
           this.triggerIrisClose(() => this.openOverworld());
         }
@@ -647,6 +751,9 @@ export class SuperDinoEngine {
     }
 
     this.stepPlatforms(dt);
+    this.stepDonuts(dt);
+    this.stepBlasters(dt);
+    this.stepPSwitch(dt);
     this.stepPlayer(dt);
     this.stepEnemies(dt);
     this.stepItems(dt);
@@ -655,9 +762,14 @@ export class SuperDinoEngine {
     this.updatePopups(dt);
     this.updateCamera(dt);
 
-    // Boss music switch when entering King Ignis arena
+    // Boss music switch when entering boss arena
     if (this.level.hasBoss) {
-      const boss = this.enemies.find((e) => e.kind === 'boss_ignis' && e.alive && !e.removed);
+      const boss = this.enemies.find(
+        (e) =>
+          (e.kind === 'boss_ignis' || e.kind === 'boss_mago' || e.kind === 'boss_gelo') &&
+          e.alive &&
+          !e.removed
+      );
       if (boss && Math.abs(this.player.x - boss.x) < 340) {
         this.audio.playMusic('boss');
       }
@@ -679,7 +791,7 @@ export class SuperDinoEngine {
   }
 
   private stepOverworld(dt: number): void {
-    const cur = WORLD_NODES.find((n) => n.id === this.save.currentNodeId) ?? WORLD_NODES[0];
+    const cur = findWorldNode(this.save.currentNodeId);
     this.mapX += (cur.x - this.mapX) * Math.min(1, dt * 10);
     this.mapY += (cur.y - this.mapY) * Math.min(1, dt * 10);
 
@@ -711,6 +823,144 @@ export class SuperDinoEngine {
     }
   }
 
+  private stepDonuts(dt: number): void {
+    for (const d of this.donuts) {
+      if (d.state === 'shake') {
+        d.timer -= dt;
+        if (d.timer <= 0) {
+          d.state = 'fall';
+          d.vy = 20;
+        }
+      } else if (d.state === 'fall') {
+        d.vy = Math.min(340, d.vy + 620 * dt);
+        d.y += d.vy * dt;
+        if (d.y > this.level.height * TILE + 24) {
+          d.state = 'respawn';
+          d.timer = 3.2;
+        }
+      } else if (d.state === 'respawn') {
+        d.timer -= dt;
+        if (d.timer <= 0) {
+          d.state = 'idle';
+          d.x = d.tx * TILE;
+          d.y = d.ty * TILE;
+          d.vy = 0;
+        }
+      }
+    }
+  }
+
+  private stepBlasters(dt: number): void {
+    for (const bl of this.blasters) {
+      const bx = bl.tx * TILE;
+      const by = bl.ty * TILE;
+      const dist = Math.abs(this.player.x - bx);
+      if (dist > 340 || dist < 36) continue;
+      bl.timer -= dt;
+      if (bl.timer <= 0) {
+        bl.timer = 3.4;
+        const dir = this.player.x < bx ? -1 : 1;
+        this.enemies.push(this.makeEnemy('bullet_bill', bx + (dir > 0 ? 12 : -12), by + 2, dir));
+        this.addBurst(bx + (dir > 0 ? 16 : 0), by + 8, '#e2e8f0', 5, 60, 'smoke');
+        this.audio.sfx('bill');
+      }
+    }
+  }
+
+  private stepPSwitch(dt: number): void {
+    if (this.pSwitchTimer <= 0) return;
+    this.pSwitchTimer = Math.max(0, this.pSwitchTimer - dt);
+    if (this.pSwitchTimer < 3.0 && this.pSwitchTimer > 0) {
+      this.pSwitchTickAccum += dt;
+      if (this.pSwitchTickAccum >= 0.35) {
+        this.pSwitchTickAccum = 0;
+        this.audio.sfx('pswitch_tick');
+      }
+    }
+    if (this.pSwitchTimer <= 0) {
+      // Revert bricks that weren't collected as coins!
+      for (const idx of this.pSwitchSwappedBricks) {
+        if (this.level.tiles[idx] === TileId.CoinTile) {
+          this.level.tiles[idx] = TileId.Brick;
+        }
+      }
+      this.pSwitchSwappedBricks = [];
+      this.addPopup(this.player.x + 8, this.player.y - 12, 'P-SWITCH FIM', '#a8f0ff');
+    }
+  }
+
+  private activatePSwitch(tx: number, ty: number): void {
+    this.level.tiles[ty * this.level.width + tx] = TileId.Empty;
+    this.pSwitchTimer = 10.0;
+    this.pSwitchTickAccum = 0;
+    this.pSwitchSwappedBricks = [];
+    for (let i = 0; i < this.level.tiles.length; i++) {
+      if (this.level.tiles[i] === TileId.Brick) {
+        this.level.tiles[i] = TileId.CoinTile;
+        this.pSwitchSwappedBricks.push(i);
+      }
+    }
+    this.audio.sfx('pswitch');
+    this.shake(3.5, 0.2);
+    this.addBurst(tx * TILE + 8, ty * TILE, '#52c7ff', 14, 130, 'circle');
+    this.addPopup(tx * TILE + 8, ty * TILE - 18, 'P-SWITCH! 10s', '#78dcff');
+    this.emitHud();
+  }
+
+  private tryEnterDoor(): boolean {
+    const p = this.player;
+    if (p.doorCooldown > 0) return false;
+    for (const d of this.level.doors) {
+      const dx = d.x * TILE + 8;
+      const dy = d.y * TILE + 8;
+      if (Math.abs(p.x + p.w / 2 - dx) < 18 && Math.abs(p.y + p.h - (d.y + 1) * TILE) < 18) {
+        if (d.requiresKey && !p.hasKey) {
+          this.audio.sfx('bump');
+          this.addPopup(dx, dy - 18, 'PRECISA CHAVE!', '#ffe066');
+          return true;
+        }
+        p.doorCooldown = 0.45;
+        this.audio.sfx('door');
+        this.triggerIrisClose(() => {
+          p.x = d.targetX * TILE;
+          p.y = d.targetY * TILE;
+          p.vx = 0;
+          p.vy = 0;
+          this.camX = Math.max(0, Math.min(this.level.width * TILE - VIEW_W, p.x - VIEW_W * 0.42));
+          this.irisDir = 'open';
+          this.irisRadius = 0;
+        });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private tryEnterPipe(): boolean {
+    const p = this.player;
+    if (p.doorCooldown > 0) return false;
+    for (const pipe of this.level.pipes ?? []) {
+      const px = pipe.x * TILE + 16;
+      const py = pipe.y * TILE;
+      if (Math.abs(p.x + p.w / 2 - px) < 20 && Math.abs(p.y + p.h - py) < 14) {
+        p.doorCooldown = 0.5;
+        this.audio.sfx('pipe');
+        this.triggerIrisClose(() => {
+          p.x = pipe.targetX * TILE;
+          p.y = pipe.targetY * TILE;
+          p.vx = 0;
+          p.vy = 0;
+          this.camX = Math.max(0, Math.min(this.level.width * TILE - VIEW_W, p.x - VIEW_W * 0.42));
+          this.camY = Math.max(0, Math.min(this.level.height * TILE - VIEW_H, p.y - VIEW_H * 0.5));
+          this.irisDir = 'open';
+          this.irisRadius = 0;
+        });
+        return true;
+      }
+    }
+    return false;
+  }
+
   private stepPlatforms(dt: number): void {
     for (const p of this.platforms) {
       const prevX = p.x;
@@ -730,6 +980,16 @@ export class SuperDinoEngine {
     if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
     if (p.fireCooldown > 0) p.fireCooldown = Math.max(0, p.fireCooldown - dt);
     if (p.dinoTongueTimer > 0) p.dinoTongueTimer = Math.max(0, p.dinoTongueTimer - dt);
+    if (p.capeSpinTimer > 0) p.capeSpinTimer = Math.max(0, p.capeSpinTimer - dt);
+    if (p.swimStrokeTimer > 0) p.swimStrokeTimer = Math.max(0, p.swimStrokeTimer - dt);
+    if (p.doorCooldown > 0) p.doorCooldown = Math.max(0, p.doorCooldown - dt);
+
+    // Check Door entry (Up) and Warp Pipe entry (Down)
+    if (this.input.up && this.tryEnterDoor()) return;
+    if (this.input.down && p.grounded && this.tryEnterPipe()) return;
+
+    const isWater = this.level.biome === 'water';
+    const isIce = this.level.biome === 'snow';
 
     if (p.starTimer > 0) {
       p.starTimer -= dt;
@@ -760,9 +1020,17 @@ export class SuperDinoEngine {
       p.h = targetH;
     }
 
-    const maxSpeed = this.input.run ? 174 : 114;
-    const accel = p.grounded ? (this.input.run ? 540 : 420) : 320;
-    const friction = p.grounded ? 520 : 80;
+    const maxSpeed = isWater ? (this.input.run ? 98 : 74) : this.input.run ? 174 : 114;
+    const accel = p.grounded
+      ? isIce
+        ? 230
+        : this.input.run
+        ? 540
+        : 420
+      : isWater
+      ? 210
+      : 320;
+    const friction = p.grounded ? (isIce ? 78 : 520) : isWater ? 115 : 80;
 
     p.skidding = false;
     if (moveDir !== 0 && !p.crouching) {
@@ -798,8 +1066,32 @@ export class SuperDinoEngine {
       p.runCharge = Math.max(0, p.runCharge - dt * 0.9);
     }
 
-    // Action button: Fireball / Dino Tongue / Shell Carry
-    if (this.input.runPressed) {
+    // Carrying & releasing a Koopa shell (Classic SMW!)
+    if (p.carryingShell) {
+      const sh = p.carryingShell;
+      if (sh.removed || !sh.alive || !this.input.run) {
+        if (!sh.removed && sh.alive) {
+          sh.carried = false;
+          sh.shellMoving = true;
+          if (this.input.up) {
+            sh.vx = p.vx * 0.25;
+            sh.vy = -260;
+            this.addPopup(sh.x, sh.y - 8, '↑ CHUTE!', '#ffe066');
+          } else {
+            sh.vx = p.facing * 230;
+          }
+          this.audio.sfx('kick');
+        }
+        p.carryingShell = null;
+      } else {
+        sh.x = p.x + (p.facing === 1 ? p.w - 1 : -sh.w + 1);
+        sh.y = p.y + p.h - sh.h - 2;
+        sh.facing = p.facing;
+      }
+    }
+
+    // Action button: Fireball / Cape Spin / Dino Tongue
+    if (this.input.runPressed && !p.carryingShell) {
       if (p.ridingDino && p.dinoTongueTimer <= 0) {
         if (p.dinoHasFire) {
           this.audio.sfx('fire');
@@ -838,6 +1130,33 @@ export class SuperDinoEngine {
           life: 1.8,
           removed: false,
         });
+      } else if (p.power === 'cape' && p.capeSpinTimer <= 0) {
+        p.capeSpinTimer = 0.24;
+        this.audio.sfx('cape_spin');
+        this.addBurst(p.x + p.w / 2 + p.facing * 14, p.y + 12, '#ffe066', 6, 75, 'smoke');
+      }
+    }
+
+    // Cape Spin attack knocks away adjacent enemies!
+    if (p.capeSpinTimer > 0) {
+      const rx = p.x - 10;
+      const rw = p.w + 20;
+      for (const e of this.enemies) {
+        if (e.removed || !e.alive || e.kind === 'thwomp' || e.kind === 'boss_ignis' || e.kind === 'boss_mago' || e.kind === 'boss_gelo') continue;
+        if (rectsOverlap(rx, p.y, rw, p.h, e.x, e.y, e.w, e.h)) {
+          if (e.kind === 'dry_bones' && e.state !== 'collapsed') {
+            e.state = 'collapsed';
+            e.phaseTimer = 4.2;
+            e.vx = 0;
+            this.audio.sfx('dry_bones');
+          } else {
+            e.alive = false;
+            e.removed = true;
+            this.addScore(200, e.x, e.y - 6, '#ffe666');
+            this.addBurst(e.x + 8, e.y + 8, '#ffe666', 8, 120);
+            this.audio.sfx('kick');
+          }
+        }
       }
     }
 
@@ -848,6 +1167,7 @@ export class SuperDinoEngine {
       p.capeFlying = false;
       p.capeGlide = false;
       p.dinoFlutterUsed = false;
+      p.stompCombo = 0;
     } else {
       p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
     }
@@ -858,46 +1178,67 @@ export class SuperDinoEngine {
       p.jumpBuffer = Math.max(0, p.jumpBuffer - dt);
     }
 
-    // Jump takeoff!
-    if (p.jumpBuffer > 0 && p.coyoteTimer > 0) {
-      const spin = this.input.spinPressed || this.input.spin;
-      const runBonus = Math.min(26, Math.abs(p.vx) * 0.14);
-      if (spin) {
-        p.vy = -(282 + runBonus);
-        p.spinJumping = true;
-        this.audio.sfx('spin');
-      } else {
-        p.vy = -(312 + runBonus);
-        p.spinJumping = false;
-        this.audio.sfx('jump');
-        if (p.power === 'cape' && p.runCharge >= 0.85) {
-          p.capeFlying = true;
-          this.audio.sfx('cape');
-          this.addBurst(p.x + p.w / 2, p.y + p.h, '#ffe666', 8, 90, 'smoke');
-        }
+    // Swimming controls in Water biome!
+    if (isWater) {
+      if (this.input.jumpPressed || this.input.spinPressed) {
+        p.vy = -148;
+        p.grounded = false;
+        p.swimStrokeTimer = 0.25;
+        this.audio.sfx('swim');
+        this.addBurst(p.x + p.w / 2, p.y + 2, '#ccf7ff', 3, 45, 'circle');
       }
-      p.grounded = false;
-      p.coyoteTimer = 0;
-      p.jumpBuffer = 0;
-    } else if (this.input.jumpPressed && !p.grounded && p.ridingDino && !p.dinoFlutterUsed && p.vy > 0) {
-      // Friendly Dino flutter jump!
-      p.vy = -175;
-      p.dinoFlutterUsed = true;
-      this.audio.sfx('cape');
-    }
+      p.vy = Math.min(115, p.vy + 185 * dt);
+      if (p.y < 16) p.y = 16;
+    } else {
+      // Normal / Air Jump takeoff!
+      if (p.jumpBuffer > 0 && p.coyoteTimer > 0) {
+        const spin = this.input.spinPressed || this.input.spin;
+        const runBonus = Math.min(26, Math.abs(p.vx) * 0.14);
+        if (spin) {
+          p.vy = -(282 + runBonus);
+          p.spinJumping = true;
+          this.audio.sfx('spin');
+        } else {
+          p.vy = -(312 + runBonus);
+          p.spinJumping = false;
+          this.audio.sfx('jump');
+          if (p.power === 'cape' && p.runCharge >= 0.85) {
+            p.capeFlying = true;
+            this.audio.sfx('cape');
+            this.addBurst(p.x + p.w / 2, p.y + p.h, '#ffe666', 8, 90, 'smoke');
+          }
+        }
+        p.grounded = false;
+        p.coyoteTimer = 0;
+        p.jumpBuffer = 0;
+      } else if (this.input.spinPressed && !p.grounded && p.ridingDino) {
+        // Mid-air Pip dismount to save yourself just like Yoshi in SMW!
+        p.ridingDino = false;
+        this.save.ridingDino = false;
+        p.vy = -275;
+        this.audio.sfx('dino_mount');
+        this.addBurst(p.x + p.w / 2, p.y + p.h, '#6eff78', 8, 100);
+        this.addPopup(p.x + 8, p.y - 10, 'SALTO PIP!', '#6eff78');
+        this.emitHud();
+      } else if (this.input.jumpPressed && !p.grounded && p.ridingDino && !p.dinoFlutterUsed && p.vy > 0) {
+        p.vy = -175;
+        p.dinoFlutterUsed = true;
+        this.audio.sfx('cape');
+      }
 
-    // Cape gliding / gentle floating!
-    p.capeGlide = !p.grounded && p.power === 'cape' && (this.input.jump || this.input.spin) && p.vy > 0;
+      // Cape gliding / gentle floating!
+      p.capeGlide = !p.grounded && p.power === 'cape' && (this.input.jump || this.input.spin) && p.vy > 0;
 
-    // Variable jump gravity
-    let gravity = 820;
-    if (p.vy < 0 && (this.input.jump || this.input.spin)) {
-      gravity = p.capeFlying ? 460 : 540;
-    } else if (p.capeGlide) {
-      gravity = 220;
-      p.vy = Math.min(p.vy, 72);
+      // Variable jump gravity
+      let gravity = 820;
+      if (p.vy < 0 && (this.input.jump || this.input.spin)) {
+        gravity = p.capeFlying ? 460 : 540;
+      } else if (p.capeGlide) {
+        gravity = 220;
+        p.vy = Math.min(p.vy, 72);
+      }
+      p.vy = Math.min(420, p.vy + gravity * dt);
     }
-    p.vy = Math.min(420, p.vy + gravity * dt);
 
     // Move & collide X
     p.x += p.vx * dt;
@@ -925,6 +1266,27 @@ export class SuperDinoEngine {
         p.vy = 0;
         p.grounded = true;
         p.x += pl.vx * dt;
+      }
+    }
+
+    // Donut Lift platforms (wiggle & fall!)
+    for (const d of this.donuts) {
+      if (d.state === 'respawn') continue;
+      if (
+        p.vy >= 0 &&
+        prevBottom <= d.y + 8 &&
+        p.x + p.w > d.x + 2 &&
+        p.x < d.x + 14 &&
+        p.y + p.h >= d.y &&
+        p.y + p.h <= d.y + 12
+      ) {
+        p.y = d.y - p.h;
+        p.vy = 0;
+        p.grounded = true;
+        if (d.state === 'idle') {
+          d.state = 'shake';
+          d.timer = 0.58;
+        }
       }
     }
 
@@ -968,7 +1330,7 @@ export class SuperDinoEngine {
       if (ty < 0 || ty >= this.level.height) continue;
       if (checkX < 0 || checkX >= this.level.width) continue;
       const id = this.level.tiles[ty * this.level.width + checkX];
-      if (isSolidTile(id, this.save.greenSwitch)) {
+      if (isSolidTile(id, this.save.switches)) {
         if (p.vx > 0) {
           p.x = checkX * TILE - p.w - 0.01;
           p.vx = 0;
@@ -1029,7 +1391,15 @@ export class SuperDinoEngine {
             this.addBurst(tx * TILE + 8, ty * TILE + 4, '#fff5a0', 6, 90);
             return;
           }
-          if (isSolidTile(id, this.save.greenSwitch) || (isOneWayTile(id) && prevBottom <= ty * TILE + 6)) {
+          if (id === TileId.NoteBlock) {
+            p.y = ty * TILE - p.h;
+            p.vy = this.input.jump || this.input.spin ? -385 : -290;
+            p.grounded = false;
+            this.audio.sfx('noteblock');
+            this.addBurst(tx * TILE + 8, ty * TILE + 4, '#ff9ecb', 6, 90, 'circle');
+            return;
+          }
+          if (isSolidTile(id, this.save.switches) || (isOneWayTile(id) && prevBottom <= ty * TILE + 6)) {
             p.y = ty * TILE - p.h;
             p.vy = 0;
             p.grounded = true;
@@ -1043,7 +1413,7 @@ export class SuperDinoEngine {
         for (let tx = minX; tx <= maxX; tx++) {
           if (tx < 0 || tx >= this.level.width) continue;
           const id = this.level.tiles[ty * this.level.width + tx];
-          if (isSolidTile(id, this.save.greenSwitch)) {
+          if (isSolidTile(id, this.save.switches)) {
             p.y = (ty + 1) * TILE;
             p.vy = 0;
             this.hitBlockFromBelow(tx, ty, id);
@@ -1120,6 +1490,23 @@ export class SuperDinoEngine {
         if (id === TileId.CoinTile) {
           this.level.tiles[ty * this.level.width + tx] = TileId.Empty;
           this.addCoin(1, tx * TILE + 8, ty * TILE + 8);
+        } else if (id === TileId.BlueCoinTile && this.pSwitchTimer > 0) {
+          this.level.tiles[ty * this.level.width + tx] = TileId.Empty;
+          this.addCoin(2, tx * TILE + 8, ty * TILE + 8);
+          this.addBurst(tx * TILE + 8, ty * TILE + 8, '#5ce1ff', 6, 95, 'circle');
+        } else if (id === TileId.PSwitch && p.vy >= 0) {
+          this.activatePSwitch(tx, ty);
+        } else if (id === TileId.KeyTile) {
+          this.level.tiles[ty * this.level.width + tx] = TileId.Empty;
+          p.hasKey = true;
+          this.audio.sfx('key');
+          this.addPopup(tx * TILE + 8, ty * TILE - 12, 'CHAVE!', '#ffe066');
+          this.addBurst(tx * TILE + 8, ty * TILE + 8, '#ffe066', 12, 110);
+          this.emitHud();
+        } else if (id === TileId.Keyhole && p.hasKey) {
+          p.hasKey = false;
+          this.completeStage(true);
+          return;
         } else if (id === TileId.DragonCoinTile) {
           this.level.tiles[ty * this.level.width + tx] = TileId.Empty;
           this.stageDragonCoins++;
@@ -1149,20 +1536,44 @@ export class SuperDinoEngine {
           } else if (p.starTimer <= 0) {
             this.hurtPlayer();
           }
-        } else if (id === TileId.SwitchPedestal && !this.save.greenSwitch && p.vy >= 0) {
-          this.save.greenSwitch = true;
+        } else if (
+          (id === TileId.SwitchPedestal && !this.save.switches.green && p.vy >= 0) ||
+          (id === TileId.SwitchPedestalYellow && !this.save.switches.yellow && p.vy >= 0) ||
+          (id === TileId.SwitchPedestalBlue && !this.save.switches.blue && p.vy >= 0) ||
+          (id === TileId.SwitchPedestalRed && !this.save.switches.red && p.vy >= 0)
+        ) {
+          const color: SwitchColor =
+            id === TileId.SwitchPedestalYellow
+              ? 'yellow'
+              : id === TileId.SwitchPedestalBlue
+              ? 'blue'
+              : id === TileId.SwitchPedestalRed
+              ? 'red'
+              : 'green';
+          this.save.switches[color] = true;
+          if (color === 'green') this.save.greenSwitch = true;
           persistSave(this.save);
           p.vy = -220;
           this.shake(6, 0.45);
           this.audio.sfx('switch');
-          this.addBurst(tx * TILE + 8, ty * TILE, '#5eff7d', 22, 170);
-          this.addPopup(tx * TILE + 8, ty * TILE - 22, 'BLOCOS VERDES ATIVADOS!', '#9effb0');
+          const bColor =
+            color === 'yellow' ? '#ffd93d' : color === 'blue' ? '#33b5ff' : color === 'red' ? '#ff4757' : '#5eff7d';
+          const label =
+            color === 'yellow'
+              ? 'BLOCOS AMARELOS ATIVADOS!'
+              : color === 'blue'
+              ? 'BLOCOS AZUIS ATIVADOS!'
+              : color === 'red'
+              ? 'BLOCOS VERMELHOS ATIVADOS!'
+              : 'BLOCOS VERDES ATIVADOS!';
+          this.addBurst(tx * TILE + 8, ty * TILE, bColor, 22, 170);
+          this.addPopup(tx * TILE + 8, ty * TILE - 22, label, bColor);
           this.emitHud();
         }
       }
     }
 
-    // Check Goal Gate(s)!
+    // Check Goal Gate(s) with SMW Tape Height Bonus!
     if (this.level.goal) {
       const gx = this.level.goal.x * TILE;
       if (
@@ -1171,7 +1582,14 @@ export class SuperDinoEngine {
         p.y + p.h > this.level.goal.topY * TILE &&
         p.y < (this.level.goal.bottomY + 1) * TILE
       ) {
-        this.completeStage(false);
+        const span = Math.max(16, (this.level.goal.bottomY - this.level.goal.topY) * TILE);
+        const heightRatio = 1 - Math.max(0, Math.min(1, (p.y - this.level.goal.topY * TILE) / span));
+        const tapeBonus = heightRatio > 0.68 ? 5000 : heightRatio > 0.35 ? 2000 : 500;
+        if (heightRatio > 0.68) {
+          this.save.lives = Math.min(99, this.save.lives + 1);
+          this.addPopup(gx, p.y - 16, 'ALTO! 1UP!', '#6eff78');
+        }
+        this.completeStage(false, tapeBonus);
         return;
       }
     }
@@ -1183,18 +1601,19 @@ export class SuperDinoEngine {
         p.y + p.h > this.level.secretGoal.topY * TILE &&
         p.y < (this.level.secretGoal.bottomY + 1) * TILE
       ) {
-        this.completeStage(true);
+        this.completeStage(true, 3000);
       }
     }
   }
 
-  private completeStage(secret: boolean): void {
+  private completeStage(secret: boolean, extraBonus = 0): void {
     if (this.mode === 'stage_clear') return;
     this.mode = 'stage_clear';
     this.stageClearTransitioning = false;
     this.clearSecret = secret;
-    this.clearBonus = Math.round(this.stageTimeLeft) * 10;
+    this.clearBonus = Math.round(this.stageTimeLeft) * 10 + extraBonus;
     this.save.score += this.clearBonus;
+    const wasCleared = !!this.save.cleared[this.level.id];
     this.save.cleared[this.level.id] = true;
     if (secret) this.save.secretCleared[this.level.id] = true;
     const prevDC = this.save.dragonCoins[this.level.id] ?? 0;
@@ -1203,14 +1622,32 @@ export class SuperDinoEngine {
     this.save.ridingDino = this.player.ridingDino;
     persistSave(this.save);
 
+    // Check if beating this stage unlocks the next World Map!
+    this.unlockedWorldTarget = null;
+    if (!wasCleared) {
+      const unlockMap = WORLD_MAPS.find((w) => w.unlockBy === this.level.id);
+      if (unlockMap) {
+        this.unlockedWorldTarget = unlockMap.id;
+      }
+    }
+
+    const isBossStage = this.level.hasBoss;
+    this.clearLabel = secret
+      ? 'SAÍDA SECRETA!'
+      : this.level.id === '4-4'
+      ? 'VITÓRIA SUPREMA!'
+      : this.unlockedWorldTarget
+      ? `MUNDO ${this.unlockedWorldTarget} ABERTO!`
+      : 'FASE CONCLUÍDA!';
+
     this.audio.stopMusic();
-    this.audio.sfx(this.level.id === '1-7' ? 'boss_defeat' : 'goal');
-    this.clearTimer = this.level.id === '1-7' ? 3.2 : 2.3;
+    this.audio.sfx(isBossStage ? 'boss_defeat' : 'goal');
+    this.clearTimer = this.level.id === '4-4' ? 3.4 : isBossStage ? 2.9 : 2.2;
     this.addBurst(this.player.x + 8, this.player.y, secret ? '#ff69a8' : '#ffe04d', 24, 165);
     this.addPopup(
       this.player.x + 8,
       this.player.y - 24,
-      secret ? 'SAÍDA SECRETA!' : this.level.id === '1-7' ? 'VITÓRIA FINAL!' : 'FASE CONCLUÍDA!',
+      this.clearLabel,
       secret ? '#ff99cc' : '#ffe666'
     );
     this.emitHud();
@@ -1229,6 +1666,12 @@ export class SuperDinoEngine {
   private hurtPlayer(): void {
     const p = this.player;
     if (p.invulnTimer > 0 || p.starTimer > 0 || p.dead) return;
+
+    if (p.carryingShell) {
+      p.carryingShell.carried = false;
+      p.carryingShell.shellMoving = false;
+      p.carryingShell = null;
+    }
 
     if (p.ridingDino) {
       p.ridingDino = false;
@@ -1259,6 +1702,10 @@ export class SuperDinoEngine {
     if (this.player.dead) return;
     this.player.dead = true;
     this.player.deadTimer = 0;
+    if (this.player.carryingShell) {
+      this.player.carryingShell.carried = false;
+      this.player.carryingShell = null;
+    }
     this.player.vy = -270;
     this.player.vx = 0;
     this.save.lives = Math.max(0, this.save.lives - 1);
@@ -1290,9 +1737,33 @@ export class SuperDinoEngine {
       }
 
       // Skip far-away normal enemies for crisp performance
-      if (e.kind !== 'boss_ignis' && Math.abs(e.x - p.x) > VIEW_W * 1.35) continue;
+      const isBossKind = e.kind === 'boss_ignis' || e.kind === 'boss_mago' || e.kind === 'boss_gelo';
+      if (!isBossKind && Math.abs(e.x - p.x) > VIEW_W * 1.35) continue;
 
-      if (e.kind === 'piranha') {
+      if (e.carried) continue;
+
+      if (e.kind === 'bullet_bill') {
+        e.x += e.vx * dt;
+        e.facing = e.vx >= 0 ? 1 : -1;
+        if (e.x < -32 || e.x > this.level.width * TILE + 32) {
+          e.removed = true;
+          continue;
+        }
+      } else if (e.kind === 'cheep') {
+        e.phaseTimer += dt;
+        e.x += e.vx * dt;
+        e.y = e.baseY + Math.sin(e.phaseTimer * 2.6 + e.id) * 18;
+        if (Math.abs(e.x - e.baseX) > 90) e.vx = -e.vx;
+        e.facing = e.vx >= 0 ? 1 : -1;
+      } else if (e.kind === 'dry_bones' && e.state === 'collapsed') {
+        e.phaseTimer -= dt;
+        if (e.phaseTimer <= 0) {
+          e.state = 'idle';
+          e.vx = e.facing * 32;
+          this.addBurst(e.x + 8, e.y + 8, '#e2e8f0', 4, 50);
+        }
+        continue;
+      } else if (e.kind === 'piranha') {
         e.phaseTimer += dt;
         const cycle = (Math.sin(e.phaseTimer * 1.8) + 1) * 0.5;
         const playerNear = Math.abs(p.x - e.baseX) < 26 && p.y < e.baseY;
@@ -1321,7 +1792,7 @@ export class SuperDinoEngine {
           e.y += e.vy * dt;
           const ty = Math.floor((e.y + e.h) / TILE);
           const tx = Math.floor((e.x + e.w / 2) / TILE);
-          if (ty < this.level.height && isSolidTile(this.level.tiles[ty * this.level.width + tx], this.save.greenSwitch)) {
+          if (ty < this.level.height && isSolidTile(this.level.tiles[ty * this.level.width + tx], this.save.switches)) {
             e.y = ty * TILE - e.h;
             e.state = 'wait';
             e.phaseTimer = 0.85;
@@ -1347,7 +1818,7 @@ export class SuperDinoEngine {
         } else {
           e.y = e.baseY + 24;
         }
-      } else if (e.kind === 'boss_ignis') {
+      } else if (e.kind === 'boss_ignis' || e.kind === 'boss_mago' || e.kind === 'boss_gelo') {
         this.stepBoss(e, dt);
       } else {
         // Walkers / shells / flyers
@@ -1367,7 +1838,7 @@ export class SuperDinoEngine {
             aheadX >= 0 &&
             aheadX < this.level.width &&
             belowY < this.level.height &&
-            !isSolidTile(this.level.tiles[belowY * this.level.width + aheadX], this.save.greenSwitch)
+            !isSolidTile(this.level.tiles[belowY * this.level.width + aheadX], this.save.switches)
           ) {
             e.vx = -e.vx;
           }
@@ -1379,7 +1850,7 @@ export class SuperDinoEngine {
         if (
           wallX < 0 ||
           wallX >= this.level.width ||
-          (midY >= 0 && midY < this.level.height && isSolidTile(this.level.tiles[midY * this.level.width + wallX], this.save.greenSwitch))
+          (midY >= 0 && midY < this.level.height && isSolidTile(this.level.tiles[midY * this.level.width + wallX], this.save.switches))
         ) {
           e.vx = -e.vx;
           if (e.shellMoving) this.audio.sfx('kick');
@@ -1391,7 +1862,7 @@ export class SuperDinoEngine {
         const footX = Math.floor((e.x + e.w / 2) / TILE);
         if (footY >= 0 && footY < this.level.height && footX >= 0 && footX < this.level.width) {
           const bid = this.level.tiles[footY * this.level.width + footX];
-          if (isSolidTile(bid, this.save.greenSwitch) || isOneWayTile(bid)) {
+          if (isSolidTile(bid, this.save.switches) || isOneWayTile(bid)) {
             e.y = footY * TILE - e.h;
             e.vy = e.kind === 'flyer' && !e.shell ? -195 : 0;
           }
@@ -1417,7 +1888,7 @@ export class SuperDinoEngine {
       if (!rectsOverlap(p.x, p.y, p.w, p.h, e.x + 1, e.y + 1, e.w - 2, e.h - 2)) continue;
 
       if (p.starTimer > 0 && e.kind !== 'thwomp') {
-        if (e.kind === 'boss_ignis') {
+        if (isBossKind) {
           this.damageBoss(e);
         } else {
           e.alive = false;
@@ -1430,7 +1901,7 @@ export class SuperDinoEngine {
       }
 
       const stomping = p.vy > 0 && p.y + p.h - e.y < 14;
-      if (e.kind === 'thwomp' || e.kind === 'lava_bubble' || e.kind === 'piranha' || e.kind === 'boo') {
+      if (e.kind === 'thwomp' || e.kind === 'lava_bubble' || e.kind === 'piranha' || e.kind === 'boo' || e.kind === 'cheep') {
         if (e.kind === 'boo' && p.spinJumping && stomping) {
           p.vy = -240;
           this.audio.sfx('stomp');
@@ -1450,7 +1921,7 @@ export class SuperDinoEngine {
         continue;
       }
 
-      if (e.kind === 'boss_ignis') {
+      if (isBossKind) {
         if (stomping && e.invulnTimer <= 0) {
           p.vy = -295;
           this.damageBoss(e);
@@ -1460,8 +1931,15 @@ export class SuperDinoEngine {
         continue;
       }
 
-      // Stationary shell kick!
+      // Stationary shell grab (Hold Run) OR kick!
       if (e.shell && !e.shellMoving) {
+        if (this.input.run && !p.carryingShell && !p.ridingDino) {
+          e.carried = true;
+          p.carryingShell = e;
+          this.audio.sfx('carry');
+          this.addPopup(e.x, e.y - 8, 'SEGURANDO!', '#ffe066');
+          continue;
+        }
         e.shellMoving = true;
         e.vx = (p.x + p.w / 2 < e.x + e.w / 2 ? 1 : -1) * 210;
         this.audio.sfx('kick');
@@ -1473,22 +1951,41 @@ export class SuperDinoEngine {
       if (stomping) {
         p.vy = this.input.jump || this.input.spin ? -300 : -215;
         p.hitStop = 0.04;
-        this.audio.sfx('stomp');
+        p.stompCombo = Math.min(8, p.stompCombo + 1);
+        const comboTable = [100, 200, 400, 800, 1000, 2000, 4000, 8000];
+        const pts = comboTable[Math.min(comboTable.length - 1, p.stompCombo - 1)];
+        if (p.stompCombo >= 8) {
+          this.save.lives = Math.min(99, this.save.lives + 1);
+          this.audio.sfx('oneup');
+          this.addPopup(e.x, e.y - 12, 'COMBO 1UP!', '#6eff78');
+        } else {
+          this.audio.sfx('stomp');
+        }
         if (e.kind === 'shroom') {
           e.squished = true;
           e.squishTimer = 0.35;
-          this.addScore(100, e.x, e.y - 6);
+          this.addScore(pts, e.x, e.y - 6);
+        } else if (e.kind === 'bullet_bill') {
+          e.alive = false;
+          e.removed = true;
+          this.addScore(pts * 2, e.x, e.y - 6, '#ffe666');
+        } else if (e.kind === 'dry_bones') {
+          e.state = 'collapsed';
+          e.phaseTimer = 4.2;
+          e.vx = 0;
+          this.audio.sfx('dry_bones');
+          this.addScore(pts, e.x, e.y - 6, '#e2e8f0');
         } else if (e.kind === 'flyer') {
           e.kind = 'turtle_green';
           e.vy = 0;
-          this.addScore(200, e.x, e.y - 6);
+          this.addScore(Math.max(200, pts), e.x, e.y - 6);
         } else if (e.kind === 'turtle_green' || e.kind === 'turtle_red') {
           e.shell = true;
           e.shellMoving = false;
           e.h = 12;
           e.y += 8;
           e.vx = 0;
-          this.addScore(200, e.x, e.y - 6);
+          this.addScore(Math.max(200, pts), e.x, e.y - 6);
         }
         this.addBurst(e.x + e.w / 2, e.y + 4, '#fff5d1', 6, 85);
       } else {
@@ -1507,13 +2004,17 @@ export class SuperDinoEngine {
     const targetX = p.x > e.x ? 1 : -1;
     e.facing = targetX as 1 | -1;
 
-    // Patrol & jump toward player inside bridge arena (tiles 100..126)
+    const minX = (this.level.bossArenaMinX ?? 100) * TILE;
+    const maxX = (this.level.bossArenaMaxX ?? 125) * TILE;
+    const bridgeY = (this.level.bossBridgeY ?? 13) * TILE;
+
+    // Patrol & jump toward player inside bridge arena
     e.x += e.vx * dt;
-    if (e.x < 100 * TILE) {
-      e.x = 100 * TILE;
+    if (e.x < minX) {
+      e.x = minX;
       e.vx = speed;
-    } else if (e.x > 125 * TILE - e.w) {
-      e.x = 125 * TILE - e.w;
+    } else if (e.x > maxX - e.w) {
+      e.x = maxX - e.w;
       e.vx = -speed;
     } else if (Math.abs(e.vx) < 10) {
       e.vx = -speed;
@@ -1521,28 +2022,33 @@ export class SuperDinoEngine {
 
     e.vy += 640 * dt;
     e.y += e.vy * dt;
-    const bridgeY = 13 * TILE;
     if (e.y + e.h >= bridgeY) {
       e.y = bridgeY - e.h;
       e.vy = 0;
     }
 
-    // Periodic leap & fireball breath!
-    if (e.phaseTimer > (enraged ? 1.55 : 2.25)) {
+    // Periodic leap / teleport (Mago) / fireball breath!
+    if (e.phaseTimer > (enraged ? 1.45 : 2.15)) {
       e.phaseTimer = 0;
-      if (Math.random() < 0.52) {
-        e.vy = -265;
-        e.vx = targetX * (speed + 24);
+      if (e.kind === 'boss_mago' && Math.random() < 0.45) {
+        this.addBurst(e.x + e.w / 2, e.y + e.h / 2, '#d8b4fe', 12, 110, 'circle');
+        e.x = minX + Math.random() * Math.max(40, maxX - minX - e.w);
+        e.y = bridgeY - e.h - 24;
+        this.addBurst(e.x + e.w / 2, e.y + e.h / 2, '#ec4899', 12, 110, 'circle');
+        this.audio.sfx('door');
+      } else if (Math.random() < 0.52) {
+        e.vy = e.kind === 'boss_gelo' ? -295 : -265;
+        e.vx = targetX * (speed + 26);
         this.audio.sfx('boss_roar');
       } else {
         this.audio.sfx('boss_roar');
-        const count = enraged ? 2 : 1;
+        const count = enraged || e.kind === 'boss_mago' ? 2 : 1;
         for (let i = 0; i < count; i++) {
           this.projectiles.push({
             kind: 'boss_fire',
             x: e.x + (e.facing === 1 ? e.w : -8),
             y: e.y + 14 + i * 8,
-            vx: e.facing * (125 + i * 35),
+            vx: e.facing * (e.kind === 'boss_gelo' ? 150 + i * 35 : 125 + i * 35),
             vy: i === 0 ? 0 : -45,
             w: 12,
             h: 12,
@@ -1595,7 +2101,7 @@ export class SuperDinoEngine {
         if (
           wx < 0 ||
           wx >= this.level.width ||
-          (wy >= 0 && wy < this.level.height && isSolidTile(this.level.tiles[wy * this.level.width + wx], this.save.greenSwitch))
+          (wy >= 0 && wy < this.level.height && isSolidTile(this.level.tiles[wy * this.level.width + wx], this.save.switches))
         ) {
           it.vx = -it.vx;
         }
@@ -1606,7 +2112,7 @@ export class SuperDinoEngine {
       const fx = Math.floor((it.x + it.w / 2) / TILE);
       if (fy >= 0 && fy < this.level.height && fx >= 0 && fx < this.level.width) {
         const bid = this.level.tiles[fy * this.level.width + fx];
-        if (isSolidTile(bid, this.save.greenSwitch) || isOneWayTile(bid)) {
+        if (isSolidTile(bid, this.save.switches) || isOneWayTile(bid)) {
           it.y = fy * TILE - it.h;
           it.vy = it.kind === 'star' ? -210 : 0;
         }
@@ -1671,7 +2177,7 @@ export class SuperDinoEngine {
       const ty = Math.floor((pr.y + pr.h) / TILE);
       if (tx >= 0 && tx < this.level.width && ty >= 0 && ty < this.level.height) {
         const bid = this.level.tiles[ty * this.level.width + tx];
-        if (isSolidTile(bid, this.save.greenSwitch) || isOneWayTile(bid)) {
+        if (isSolidTile(bid, this.save.switches) || isOneWayTile(bid)) {
           if (pr.kind === 'player_fire') {
             pr.y = ty * TILE - pr.h;
             pr.vy = -175;
@@ -1696,8 +2202,13 @@ export class SuperDinoEngine {
         if (e.removed || !e.alive || e.kind === 'thwomp') continue;
         if (rectsOverlap(pr.x, pr.y, pr.w, pr.h, e.x, e.y, e.w, e.h)) {
           pr.removed = true;
-          if (e.kind === 'boss_ignis') {
+          if (e.kind === 'boss_ignis' || e.kind === 'boss_mago' || e.kind === 'boss_gelo') {
             if (e.invulnTimer <= 0) this.damageBoss(e);
+          } else if (e.kind === 'dry_bones') {
+            e.state = 'collapsed';
+            e.phaseTimer = 4.2;
+            e.vx = 0;
+            this.audio.sfx('dry_bones');
           } else {
             e.alive = false;
             e.removed = true;
@@ -1773,7 +2284,8 @@ export class SuperDinoEngine {
         this.worldTime,
         snapX(this.mapX),
         snapY(this.mapY),
-        this.save.currentNodeId
+        this.save.currentNodeId,
+        this.save.currentWorldId
       );
       return;
     }
@@ -1790,21 +2302,71 @@ export class SuperDinoEngine {
       this.enemies,
       this.items,
       this.platforms,
+      this.donuts,
       this.projectiles,
       this.particles,
       this.popups,
       this.save.greenSwitch,
+      this.save.switches,
+      this.pSwitchTimer > 0,
       this.irisRadius
     );
   }
 
   private emitHud(): void {
-    const curNode = WORLD_NODES.find((n) => n.id === this.save.currentNodeId) ?? WORLD_NODES[0];
-    const boss = this.enemies.find((e) => e.kind === 'boss_ignis' && !e.removed);
+    const curNode = findWorldNode(this.save.currentNodeId);
+    const curWorld = getWorldMap(this.save.currentWorldId);
+    const boss = this.enemies.find(
+      (e) =>
+        (e.kind === 'boss_ignis' || e.kind === 'boss_mago' || e.kind === 'boss_gelo') &&
+        !e.removed
+    );
+    const bossName =
+      boss?.kind === 'boss_mago'
+        ? 'Mago Sombras'
+        : boss?.kind === 'boss_gelo'
+        ? 'Rei Gelado'
+        : this.level.id === '4-4'
+        ? 'Rei Ignis Supremo'
+        : 'Rei Ignis';
+
+    let nearDoorLabel: string | null = null;
+    let nearPipeLabel: string | null = null;
+    if (this.mode === 'playing') {
+      for (const d of this.level.doors) {
+        if (Math.hypot(this.player.x + this.player.w / 2 - (d.x * TILE + 8), this.player.y + this.player.h - (d.y + 1) * TILE) < 34) {
+          nearDoorLabel = d.label ?? 'ENTRAR';
+          break;
+        }
+      }
+      for (const pp of this.level.pipes ?? []) {
+        if (Math.abs(this.player.x + this.player.w / 2 - (pp.x * TILE + 16)) < 26 && Math.abs(this.player.y + this.player.h - pp.y * TILE) < 22) {
+          nearPipeLabel = pp.label ?? 'CANO';
+          break;
+        }
+      }
+    }
+
+    const worldProgress = WORLD_MAPS.map((w) => ({
+      id: w.id,
+      code: w.code,
+      name: w.name,
+      cleared: w.nodes.filter((n) => this.save.cleared[n.id]).length,
+      total: w.nodes.length,
+      unlocked: isWorldUnlocked(w.id, this.save),
+      accent: w.accent,
+    }));
+
     this.onHudUpdate({
       mode: this.mode,
       levelCode: this.level.code,
       levelName: this.level.name,
+      currentWorldId: this.save.currentWorldId,
+      worldName: curWorld.name,
+      worldSubtitle: curWorld.subtitle,
+      worldAccent: curWorld.accent,
+      unlockedWorlds: worldProgress.filter((w) => w.unlocked).map((w) => w.id),
+      worldProgress,
       score: this.save.score,
       coins: this.save.coins,
       lives: this.save.lives,
@@ -1812,21 +2374,31 @@ export class SuperDinoEngine {
       dragonCoins: this.stageDragonCoins,
       power: this.player.power,
       reserve: this.save.reserve,
-      greenSwitch: this.save.greenSwitch,
+      greenSwitch: this.save.switches.green,
+      switches: { ...this.save.switches },
+      pSwitchTimer: this.pSwitchTimer,
+      hasKey: this.player.hasKey,
+      carryingShell: !!this.player.carryingShell,
+      nearDoorLabel,
+      nearPipeLabel,
       ridingDino: this.player.ridingDino,
       bossHp: boss ? Math.max(0, boss.hp) : 0,
       bossMaxHp: boss ? boss.maxHp : 0,
+      bossName,
       muted: this.audio.isMuted(),
       runCharge: this.player.runCharge,
       clearSecret: this.clearSecret,
       clearBonus: this.clearBonus,
+      clearLabel: this.clearLabel,
       currentNodeName: curNode.name,
       currentNodeCode: curNode.code,
+      currentNodeId: curNode.id,
       currentNodeCleared: !!this.save.cleared[curNode.id],
       currentNodeDragonCoins: this.save.dragonCoins[curNode.id] ?? 0,
       hint: this.level.hint,
       totalCleared: ALL_STAGE_IDS.filter((id) => this.save.cleared[id]).length,
       totalStages: ALL_STAGE_IDS.length,
+      worldUnlockBanner: this.worldUnlockBanner,
     });
   }
 }

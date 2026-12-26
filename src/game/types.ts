@@ -13,11 +13,26 @@ export type GameMode =
   | 'game_over'
   | 'ending';
 
-export type Biome = 'plains' | 'underground' | 'forest' | 'ghost' | 'volcano' | 'castle' | 'palace';
+export type Biome =
+  | 'plains'
+  | 'underground'
+  | 'forest'
+  | 'ghost'
+  | 'volcano'
+  | 'castle'
+  | 'palace'
+  | 'water'
+  | 'snow'
+  | 'sky'
+  | 'star_road';
+
+export type WorldId = 1 | 2 | 3 | 4;
+
+export type SwitchColor = 'green' | 'yellow' | 'blue' | 'red';
 
 export type PowerState = 'small' | 'super' | 'fire' | 'cape';
 
-export type ItemKind = 'mushroom' | 'flower' | 'feather' | 'star' | 'oneup' | 'egg';
+export type ItemKind = 'mushroom' | 'flower' | 'feather' | 'star' | 'oneup' | 'egg' | 'key';
 
 export const enum TileId {
   Empty = 0,
@@ -66,6 +81,39 @@ export const enum TileId {
   TorchDecor = 43,
   WindowDecor = 44,
   CastleBanner = 45,
+  YellowSwitchBlock = 46,
+  BlueSwitchBlock = 47,
+  RedSwitchBlock = 48,
+  SwitchPedestalYellow = 49,
+  SwitchPedestalBlue = 50,
+  SwitchPedestalRed = 51,
+  PSwitch = 52,
+  BlueCoinTile = 53,
+  NoteBlock = 54,
+  DonutLift = 55,
+  BillBlaster = 56,
+  Door = 57,
+  WarpPipeTopL = 58,
+  WarpPipeTopR = 59,
+  Keyhole = 60,
+  IceTop = 61,
+  IceBody = 62,
+  StarRoadTile = 63,
+  WaterSurface = 64,
+  CoralDecor = 65,
+  SnowDecor = 66,
+  KeyTile = 67,
+  CastleDoor = 68,
+}
+
+export interface DonutPlatformState {
+  tx: number;
+  ty: number;
+  x: number;
+  y: number;
+  state: 'idle' | 'shake' | 'fall' | 'respawn';
+  timer: number;
+  vy: number;
 }
 
 export interface MovingPlatform {
@@ -102,7 +150,12 @@ export type EnemyKind =
   | 'thwomp'
   | 'lava_bubble'
   | 'spiky'
-  | 'boss_ignis';
+  | 'bullet_bill'
+  | 'cheep'
+  | 'dry_bones'
+  | 'boss_ignis'
+  | 'boss_mago'
+  | 'boss_gelo';
 
 export interface DoorLink {
   x: number; // tiles
@@ -110,6 +163,16 @@ export interface DoorLink {
   targetX: number; // tiles
   targetY: number; // tiles
   isSecretExit?: boolean;
+  requiresKey?: boolean;
+  label?: string;
+}
+
+export interface WarpPipeLink {
+  x: number; // left pipe tile x
+  y: number; // pipe top tile y
+  targetX: number; // tiles
+  targetY: number; // tiles
+  dir: 'down' | 'up';
   label?: string;
 }
 
@@ -122,6 +185,7 @@ export interface LevelGoal {
 
 export interface LevelData {
   id: string;
+  worldId?: WorldId;
   code: string;
   name: string;
   biome: Biome;
@@ -141,10 +205,14 @@ export interface LevelData {
     speed: number;
   }>;
   doors: DoorLink[];
+  pipes?: WarpPipeLink[];
   goal?: LevelGoal;
   secretGoal?: LevelGoal;
-  hasSwitch?: { x: number; y: number };
+  hasSwitch?: { x: number; y: number; color?: SwitchColor };
   hasBoss?: boolean;
+  bossArenaMinX?: number;
+  bossArenaMaxX?: number;
+  bossBridgeY?: number;
   music: Biome;
   hint?: string;
 }
@@ -185,6 +253,11 @@ export interface PlayerState {
   checkpointReached: boolean;
   checkpointX: number;
   checkpointY: number;
+  stompCombo: number;
+  hasKey: boolean;
+  capeSpinTimer: number;
+  swimStrokeTimer: number;
+  doorCooldown: number;
 }
 
 export interface EnemyEntity {
@@ -286,6 +359,7 @@ export interface SaveData {
   secretCleared: Record<string, boolean>;
   dragonCoins: Record<string, number>;
   greenSwitch: boolean;
+  switches: Record<SwitchColor, boolean>;
   lives: number;
   coins: number;
   score: number;
@@ -293,17 +367,33 @@ export interface SaveData {
   reserve: ItemKind | null;
   ridingDino: boolean;
   currentNodeId: string;
+  currentWorldId: WorldId;
   muted: boolean;
+}
+
+export interface WorldMapDef {
+  id: WorldId;
+  code: string;
+  name: string;
+  subtitle: string;
+  theme: 'island' | 'donut' | 'sky' | 'dark_star';
+  accent: string;
+  unlockBy?: string; // levelId whose clear unlocks this world
+  entryNodeId: string;
+  nodes: WorldNode[];
 }
 
 export interface WorldNode {
   id: string;
+  worldId?: WorldId;
   levelId?: string;
   code: string;
   name: string;
   x: number; // in 480x270 overworld coords
   y: number;
-  type: 'start' | 'stage' | 'palace' | 'ghost' | 'castle' | 'bridge';
+  type: 'start' | 'stage' | 'palace' | 'ghost' | 'castle' | 'bridge' | 'water' | 'snow' | 'star' | 'warp';
+  palaceColor?: SwitchColor;
+  warpToWorld?: WorldId;
   neighbors: Array<{
     dir: 'left' | 'right' | 'up' | 'down';
     targetId: string;
@@ -317,6 +407,20 @@ export interface HudSnapshot {
   mode: GameMode;
   levelCode: string;
   levelName: string;
+  currentWorldId: WorldId;
+  worldName: string;
+  worldSubtitle: string;
+  worldAccent: string;
+  unlockedWorlds: WorldId[];
+  worldProgress: Array<{
+    id: WorldId;
+    code: string;
+    name: string;
+    cleared: number;
+    total: number;
+    unlocked: boolean;
+    accent: string;
+  }>;
   score: number;
   coins: number;
   lives: number;
@@ -325,18 +429,28 @@ export interface HudSnapshot {
   power: PowerState;
   reserve: ItemKind | null;
   greenSwitch: boolean;
+  switches: Record<SwitchColor, boolean>;
+  pSwitchTimer: number;
+  hasKey: boolean;
+  carryingShell: boolean;
+  nearDoorLabel: string | null;
+  nearPipeLabel: string | null;
   ridingDino: boolean;
   bossHp: number;
   bossMaxHp: number;
+  bossName: string;
   muted: boolean;
   runCharge: number;
   clearSecret: boolean;
   clearBonus: number;
+  clearLabel: string;
   currentNodeName: string;
   currentNodeCode: string;
+  currentNodeId: string;
   currentNodeCleared: boolean;
   currentNodeDragonCoins: number;
   hint?: string;
   totalCleared: number;
   totalStages: number;
+  worldUnlockBanner: string | null;
 }

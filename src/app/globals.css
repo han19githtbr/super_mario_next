@@ -145,6 +145,125 @@ li {
   border-color: rgba(52, 211, 94, 0.5);
 }
 
+.hud-pill.pswitch {
+  color: #a8f0ff;
+  border-color: rgba(56, 189, 248, 0.8);
+  background: rgba(14, 70, 148, 0.85);
+  animation: pulseBadge 0.6s ease-in-out infinite alternate;
+}
+
+@keyframes pulseBadge {
+  from { transform: scale(1); }
+  to { transform: scale(1.06); }
+}
+
+.switch-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: rgba(12, 18, 44, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.sw-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  font-size: 0.62rem;
+  font-weight: 900;
+  opacity: 0.3;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: #fff;
+}
+
+.sw-dot.on {
+  opacity: 1;
+  box-shadow: 0 0 6px currentColor;
+}
+
+.sw-dot.green { background: #1e9e42; }
+.sw-dot.yellow { background: #d4a10a; }
+.sw-dot.blue { background: #1685d9; }
+.sw-dot.red { background: #d92b45; }
+
+/* Multi-World Selector Tabs in Overworld */
+.world-tabs {
+  position: absolute;
+  top: 2.55rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  z-index: 7;
+  max-width: calc(100% - 1rem);
+}
+
+.world-tab {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 54px;
+  min-block-size: 32px;
+  padding: 0.2rem 0.55rem;
+  border-radius: 10px;
+  background: rgba(12, 18, 44, 0.84);
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  color: #f8fafc;
+  font-size: 0.72rem;
+  line-height: 1.05;
+  transition: transform 100ms ease, filter 120ms ease;
+}
+
+.world-tab strong {
+  font-size: 0.76rem;
+  font-weight: 900;
+}
+
+.world-tab span {
+  font-size: 0.62rem;
+  color: #cbd5e1;
+}
+
+.world-tab.active {
+  background: rgba(24, 34, 78, 0.96);
+  transform: translateY(-2px);
+}
+
+.world-tab.locked {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.world-tab:not(.locked):hover {
+  filter: brightness(1.15);
+  transform: translateY(-2px);
+}
+
+.world-unlock-toast {
+  position: absolute;
+  top: 5.2rem;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.35rem 0.95rem;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(255, 196, 0, 0.95), rgba(255, 110, 48, 0.95));
+  color: #1f0e00;
+  font-size: clamp(0.76rem, 0.7rem + 0.3vw, 0.95rem);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  border: 2px solid #fff5b0;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  z-index: 8;
+  animation: pulseBadge 0.7s ease-in-out infinite alternate;
+}
+
 .reserve-box {
   display: inline-flex;
   align-items: center;

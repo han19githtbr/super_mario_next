@@ -1,7 +1,8 @@
-import { WORLD_NODES } from './levels';
+import { getWorldMap, isNodeUnlockedGlobal } from './levels';
 import { drawEnemy, drawItem, drawPlayer, drawTile } from './sprites';
 import {
   Biome,
+  DonutPlatformState,
   EnemyEntity,
   FloatingText,
   ItemEntity,
@@ -11,9 +12,12 @@ import {
   PlayerState,
   ProjectileEntity,
   SaveData,
+  SwitchColor,
   TILE,
+  TileId,
   VIEW_H,
   VIEW_W,
+  WorldId,
 } from './types';
 
 function drawRoundedRect(
@@ -368,6 +372,148 @@ function drawParallaxBg(
     return;
   }
 
+  if (biome === 'water') {
+    grad.addColorStop(0, '#0a6fb8');
+    grad.addColorStop(0.5, '#0b4d94');
+    grad.addColorStop(1, '#072a61');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    // Sun rays filtering down through ocean
+    for (let i = 0; i < 6; i++) {
+      const rx = (((i * 96 - camX * 0.14 + Math.sin(time * 0.8 + i) * 14) % (VIEW_W + 80)) + VIEW_W + 80) % (VIEW_W + 80) - 40;
+      const rayG = ctx.createLinearGradient(rx, 0, rx + 26, VIEW_H);
+      rayG.addColorStop(0, 'rgba(155, 240, 255, 0.25)');
+      rayG.addColorStop(1, 'rgba(155, 240, 255, 0)');
+      ctx.fillStyle = rayG;
+      ctx.beginPath();
+      ctx.moveTo(rx, 0);
+      ctx.lineTo(rx + 28, 0);
+      ctx.lineTo(rx + 64, VIEW_H);
+      ctx.lineTo(rx + 18, VIEW_H);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Distant kelp fronds
+    for (let i = -1; i < 12; i++) {
+      const kx = i * 52 - ((camX * 0.22) % 52);
+      const sway = Math.sin(time * 2 + i) * 6;
+      ctx.strokeStyle = 'rgba(20, 165, 110, 0.45)';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(kx + 20, VIEW_H);
+      ctx.quadraticCurveTo(kx + 20 + sway, VIEW_H - 55, kx + 18 - sway * 0.6, VIEW_H - 95 - (i % 2) * 20);
+      ctx.stroke();
+    }
+
+    // Rising bubbles
+    for (let i = 0; i < 20; i++) {
+      const bx = (((i * 39 + Math.sin(time * 2 + i) * 10 - camX * 0.25) % VIEW_W) + VIEW_W) % VIEW_W;
+      const by = ((VIEW_H - ((time * 26 + i * 31) % VIEW_H)) + VIEW_H) % VIEW_H;
+      ctx.strokeStyle = 'rgba(210, 250, 255, 0.62)';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.arc(bx, by, 1.8 + (i % 3) * 0.9, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    return;
+  }
+
+  if (biome === 'snow') {
+    grad.addColorStop(0, '#4f8fd9');
+    grad.addColorStop(0.55, '#a8dbff');
+    grad.addColorStop(1, '#f0f9ff');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    // Distant snow-capped peaks
+    for (let i = -1; i < 7; i++) {
+      const mx = i * 96 - ((camX * 0.16) % 96);
+      ctx.fillStyle = '#7eb2db';
+      ctx.beginPath();
+      ctx.moveTo(mx, VIEW_H);
+      ctx.lineTo(mx + 48, 76 + (i % 2) * 22);
+      ctx.lineTo(mx + 96, VIEW_H);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(mx + 48, 76 + (i % 2) * 22);
+      ctx.lineTo(mx + 30, 114 + (i % 2) * 16);
+      ctx.lineTo(mx + 48, 108 + (i % 2) * 16);
+      ctx.lineTo(mx + 64, 116 + (i % 2) * 16);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Soft falling snowflakes
+    for (let i = 0; i < 28; i++) {
+      const sx = (((i * 41 - camX * 0.35 + Math.sin(time * 1.4 + i) * 16) % VIEW_W) + VIEW_W) % VIEW_W;
+      const sy = (((i * 29 + time * (20 + (i % 3) * 8)) % VIEW_H) + VIEW_H) % VIEW_H;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.2 + (i % 2) * 0.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+
+  if (biome === 'sky') {
+    grad.addColorStop(0, '#0f56c4');
+    grad.addColorStop(0.45, '#42b8ff');
+    grad.addColorStop(1, '#dcf7ff');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    // Huge sea of clouds below
+    for (let i = 0; i < 9; i++) {
+      const cx = (((i * 78 - camX * 0.14 + time * 7) % (VIEW_W + 120)) + VIEW_W + 120) % (VIEW_W + 120) - 60;
+      const cy = i < 4 ? 46 + (i % 2) * 28 : VIEW_H - 22 - (i % 2) * 16;
+      drawFluffyCloud(ctx, cx, cy, i < 4 ? 0.9 : 1.45, i === 1);
+    }
+    return;
+  }
+
+  if (biome === 'star_road') {
+    grad.addColorStop(0, '#0a0724');
+    grad.addColorStop(0.55, '#1e104d');
+    grad.addColorStop(1, '#3b156b');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    // Rainbow aurora ribbon
+    ctx.save();
+    ctx.globalAlpha = 0.28;
+    const aur = ctx.createLinearGradient(0, 40, VIEW_W, 180);
+    aur.addColorStop(0, '#ff4d94');
+    aur.addColorStop(0.35, '#ffd93d');
+    aur.addColorStop(0.7, '#34f5c5');
+    aur.addColorStop(1, '#5c9eff');
+    ctx.fillStyle = aur;
+    ctx.beginPath();
+    ctx.moveTo(0, 120);
+    ctx.bezierCurveTo(160, 40 + Math.sin(time) * 20, 320, 180 + Math.cos(time) * 20, VIEW_W, 90);
+    ctx.lineTo(VIEW_W, 145);
+    ctx.bezierCurveTo(320, 220 + Math.cos(time) * 20, 160, 90 + Math.sin(time) * 20, 0, 175);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Twinkling cosmos stars
+    for (let i = 0; i < 42; i++) {
+      const sx = (((i * 61 - camX * 0.12) % VIEW_W) + VIEW_W) % VIEW_W;
+      const sy = (i * 37) % VIEW_H;
+      const tw = 0.45 + Math.sin(time * 4 + i * 2) * 0.45;
+      ctx.fillStyle = `rgba(255, 250, 200, ${tw})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, i % 5 === 0 ? 2.1 : 1.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+
   // Palace (Switch Palace!)
   grad.addColorStop(0, '#0c5c2e');
   grad.addColorStop(0.55, '#1fb856');
@@ -468,10 +614,13 @@ export function drawLevelFrame(
   enemies: EnemyEntity[],
   items: ItemEntity[],
   platforms: MovingPlatform[],
+  donuts: DonutPlatformState[],
   projectiles: ProjectileEntity[],
   particles: Particle[],
   popups: FloatingText[],
   greenSwitch: boolean,
+  switches: Record<SwitchColor, boolean>,
+  pSwitchActive: boolean,
   irisRadius: number | null
 ): void {
   drawParallaxBg(ctx, level.biome, camX, time);
@@ -488,8 +637,48 @@ export function drawLevelFrame(
   for (let y = startY; y <= endY; y++) {
     for (let x = startX; x <= endX; x++) {
       const id = level.tiles[y * level.width + x];
-      if (id === 0) continue;
-      drawTile(ctx, id, x * TILE, y * TILE, time, greenSwitch, x + y);
+      if (id === 0 || id === TileId.DonutLift) continue;
+      // When P-Switch is active, Brick tiles shimmer like coins (visually drawn as CoinTile if engine toggled)
+      drawTile(ctx, id, x * TILE, y * TILE, time, greenSwitch, x + y, switches, pSwitchActive);
+    }
+  }
+
+  // Draw active Donut Lifts (shake, fall, respawn!)
+  for (const d of donuts) {
+    if (d.state === 'respawn') continue;
+    const jx = d.state === 'shake' ? Math.sin(time * 55) * 1.4 : 0;
+    drawTile(ctx, TileId.DonutLift, d.x + jx, d.y, time, greenSwitch, 0, switches, pSwitchActive);
+  }
+
+  // Contextual SMW interaction prompts for nearby Doors / Warp Pipes / Keyholes
+  ctx.font = '900 7px "Trebuchet MS", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  for (const door of level.doors) {
+    const dx = door.x * TILE + 8;
+    const dy = door.y * TILE - 18;
+    if (Math.hypot(player.x + player.w / 2 - dx, player.y + player.h / 2 - (door.y * TILE + 4)) < 38) {
+      drawRoundedRect(ctx, dx - 22, dy - 6, 44, 10, 4);
+      ctx.fillStyle = 'rgba(12, 16, 36, 0.85)';
+      ctx.fill();
+      ctx.strokeStyle = '#ffd93d';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.fillStyle = '#fff5c2';
+      ctx.fillText(`↑ ${door.label ?? 'ENTRAR'}`, dx, dy + 1.5);
+    }
+  }
+  for (const pipe of level.pipes ?? []) {
+    const px = pipe.x * TILE + 16;
+    const py = pipe.y * TILE - 16;
+    if (Math.abs(player.x + player.w / 2 - px) < 28 && Math.abs(player.y + player.h - pipe.y * TILE) < 26) {
+      drawRoundedRect(ctx, px - 20, py - 6, 40, 10, 4);
+      ctx.fillStyle = 'rgba(12, 16, 36, 0.85)';
+      ctx.fill();
+      ctx.strokeStyle = '#ffd93d';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.fillStyle = '#fff5c2';
+      ctx.fillText(`↓ ${pipe.label ?? 'CANO'}`, px, py + 1.5);
     }
   }
 
@@ -615,9 +804,22 @@ export function drawLevelFrame(
   ctx.restore();
 
   // Boss HP bar if inside boss fight
-  const boss = enemies.find((e) => e.kind === 'boss_ignis' && !e.removed && e.alive);
+  const boss = enemies.find(
+    (e) =>
+      (e.kind === 'boss_ignis' || e.kind === 'boss_mago' || e.kind === 'boss_gelo') &&
+      !e.removed &&
+      e.alive
+  );
   if (boss && Math.abs(player.x - boss.x) < 380) {
-    const barW = 148;
+    const bossTitle =
+      boss.kind === 'boss_mago'
+        ? '✨ MAGO SOMBRAS'
+        : boss.kind === 'boss_gelo'
+        ? '❄ REI GELADO'
+        : level.id === '4-4'
+        ? '👑 REI IGNIS SUPREMO'
+        : '👑 REI IGNIS';
+    const barW = 152;
     const bx = (VIEW_W - barW) / 2;
     const by = 16;
     drawRoundedRect(ctx, bx - 6, by - 5, barW + 12, 22, 6);
@@ -630,7 +832,7 @@ export function drawLevelFrame(
     ctx.font = '900 7px "Trebuchet MS", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fff5d1';
-    ctx.fillText('👑 REI IGNIS', VIEW_W / 2, by + 3.5);
+    ctx.fillText(bossTitle, VIEW_W / 2, by + 3.5);
 
     drawRoundedRect(ctx, bx, by + 6.5, barW, 7, 3.5);
     ctx.fillStyle = '#3d1418';
@@ -666,7 +868,7 @@ export function drawLevelFrame(
 }
 
 // =========================================================================
-// SMW-STYLE ANIMATED ISLAND OVERWORLD RENDERER (Crisp HD Edition)
+// SMW-STYLE 4-WORLD OVERWORLD RENDERER (Crisp HD Edition)
 // =========================================================================
 export function drawOverworld(
   ctx: CanvasRenderingContext2D,
@@ -674,108 +876,247 @@ export function drawOverworld(
   time: number,
   cursorX: number,
   cursorY: number,
-  currentNodeId: string
+  currentNodeId: string,
+  worldId: WorldId = 1
 ): void {
-  // Shimmering turquoise ocean
-  const sea = ctx.createLinearGradient(0, 0, 0, VIEW_H);
-  sea.addColorStop(0, '#0d56cf');
-  sea.addColorStop(0.5, '#1b88f0');
-  sea.addColorStop(1, '#1160bf');
-  ctx.fillStyle = sea;
-  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  const world = getWorldMap(worldId);
+  const nodes = world.nodes;
 
-  // Soft curved ocean wave glints
-  for (let i = 0; i < 32; i++) {
-    const wx = ((i * 53 + Math.sin(time * 1.4 + i) * 14) % VIEW_W + VIEW_W) % VIEW_W;
-    const wy = (i * 29 + 16) % VIEW_H;
-    ctx.strokeStyle = i % 3 === 0 ? 'rgba(204, 245, 255, 0.52)' : 'rgba(110, 200, 255, 0.32)';
-    ctx.lineWidth = 1.4;
-    ctx.lineCap = 'round';
+  // 1) World-specific atmospheric backdrop & continent shape
+  if (world.theme === 'donut') {
+    const sea = ctx.createLinearGradient(0, 0, 0, VIEW_H);
+    sea.addColorStop(0, '#0a6fa8');
+    sea.addColorStop(0.5, '#1ca6d6');
+    sea.addColorStop(1, '#0e5891');
+    ctx.fillStyle = sea;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    // Sparkling ocean ripples
+    for (let i = 0; i < 30; i++) {
+      const wx = ((i * 59 + Math.sin(time * 1.5 + i) * 14) % VIEW_W + VIEW_W) % VIEW_W;
+      const wy = (i * 31 + 12) % VIEW_H;
+      ctx.strokeStyle = 'rgba(210, 248, 255, 0.44)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(wx, wy);
+      ctx.quadraticCurveTo(wx + 6, wy - 1.5, wx + 12, wy);
+      ctx.stroke();
+    }
+
+    // Golden-green Donut ring continent with central sparkling lake!
+    ctx.fillStyle = 'rgba(180, 250, 255, 0.72)';
     ctx.beginPath();
-    ctx.moveTo(wx, wy);
-    ctx.quadraticCurveTo(wx + 6, wy - 1.5, wx + 12, wy);
+    ctx.ellipse(244, 146, 198, 92, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f5dea0';
+    ctx.beginPath();
+    ctx.ellipse(244, 146, 188, 84, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const land = ctx.createLinearGradient(0, 66, 0, 226);
+    land.addColorStop(0, '#78f06a');
+    land.addColorStop(1, '#d9b541');
+    ctx.fillStyle = land;
+    ctx.beginPath();
+    ctx.ellipse(244, 144, 180, 78, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Central Donut Lake!
+    const lakeG = ctx.createRadialGradient(236, 146, 10, 236, 146, 68);
+    lakeG.addColorStop(0, '#62f2ff');
+    lakeG.addColorStop(1, '#1071cf');
+    ctx.fillStyle = lakeG;
+    ctx.beginPath();
+    ctx.ellipse(236, 148, 70, 32, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#f5dea0';
+    ctx.lineWidth = 3.2;
     ctx.stroke();
+  } else if (world.theme === 'sky') {
+    const sky = ctx.createLinearGradient(0, 0, 0, VIEW_H);
+    sky.addColorStop(0, '#1053bd');
+    sky.addColorStop(0.5, '#5cc7ff');
+    sky.addColorStop(1, '#dff7ff');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    // Floating snow & cloud continents!
+    drawFluffyCloud(ctx, 130, 170, 3.1, false);
+    drawFluffyCloud(ctx, 290, 130, 2.7, false);
+    drawFluffyCloud(ctx, 392, 152, 2.2, false);
+
+    // Snow-capped peaks on west side
+    ctx.fillStyle = '#5c98cf';
+    ctx.beginPath();
+    ctx.ellipse(128, 170, 96, 62, -0.05, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f2fbff';
+    ctx.beginPath();
+    ctx.ellipse(128, 166, 88, 54, -0.05, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rainbow arch bridging to Cloud Citadel
+    ctx.save();
+    ctx.lineWidth = 3.5;
+    ctx.globalAlpha = 0.5;
+    ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#9b5de5'].forEach((c, idx) => {
+      ctx.strokeStyle = c;
+      ctx.beginPath();
+      ctx.arc(285, 195, 92 - idx * 3.5, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+    });
+    ctx.restore();
+
+    // Drifting snowfall
+    for (let i = 0; i < 24; i++) {
+      const sx = ((i * 47 + Math.sin(time * 1.4 + i) * 14) % VIEW_W + VIEW_W) % VIEW_W;
+      const sy = ((i * 29 + time * 18) % VIEW_H + VIEW_H) % VIEW_H;
+      ctx.fillStyle = 'rgba(255,255,255,0.78)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (world.theme === 'dark_star') {
+    const sky = ctx.createLinearGradient(0, 0, VIEW_W, VIEW_H);
+    sky.addColorStop(0, '#240b18');
+    sky.addColorStop(0.5, '#1b0f3f');
+    sky.addColorStop(1, '#090720');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    // Twinkling cosmos stars
+    for (let i = 0; i < 48; i++) {
+      const sx = (i * 53 + 17) % VIEW_W;
+      const sy = (i * 37 + 11) % VIEW_H;
+      const tw = 0.35 + Math.sin(time * 3.8 + i) * 0.45;
+      ctx.fillStyle = `rgba(255, 245, 190, ${tw})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, i % 5 === 0 ? 2.0 : 1.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // West dark volcanic plateau
+    const volc = ctx.createRadialGradient(132, 165, 15, 132, 165, 125);
+    volc.addColorStop(0, '#7a252d');
+    volc.addColorStop(1, '#2b0d17');
+    ctx.fillStyle = volc;
+    ctx.beginPath();
+    ctx.ellipse(132, 162, 118, 72, -0.05, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ff6b2b';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // East glowing cosmic Star Road!
+    const starG = ctx.createRadialGradient(328, 138, 12, 328, 138, 110);
+    starG.addColorStop(0, 'rgba(255, 112, 200, 0.55)');
+    starG.addColorStop(0.5, 'rgba(82, 199, 255, 0.32)');
+    starG.addColorStop(1, 'rgba(15, 12, 48, 0)');
+    ctx.fillStyle = starG;
+    ctx.beginPath();
+    ctx.ellipse(328, 138, 118, 86, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Giant rainbow star emblem beneath 4-3
+    ctx.save();
+    ctx.translate(288, 122);
+    ctx.rotate(time * 0.4);
+    ctx.fillStyle = 'rgba(255, 224, 102, 0.25)';
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? 34 : 16;
+      const a = (i * Math.PI) / 5;
+      if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  } else {
+    // Classic World 1: Ilha dos Dinos
+    const sea = ctx.createLinearGradient(0, 0, 0, VIEW_H);
+    sea.addColorStop(0, '#0d56cf');
+    sea.addColorStop(0.5, '#1b88f0');
+    sea.addColorStop(1, '#1160bf');
+    ctx.fillStyle = sea;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    for (let i = 0; i < 32; i++) {
+      const wx = ((i * 53 + Math.sin(time * 1.4 + i) * 14) % VIEW_W + VIEW_W) % VIEW_W;
+      const wy = (i * 29 + 16) % VIEW_H;
+      ctx.strokeStyle = i % 3 === 0 ? 'rgba(204, 245, 255, 0.52)' : 'rgba(110, 200, 255, 0.32)';
+      ctx.lineWidth = 1.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(wx, wy);
+      ctx.quadraticCurveTo(wx + 6, wy - 1.5, wx + 12, wy);
+      ctx.stroke();
+    }
+
+    const drawIsland = (fill: string | CanvasGradient, ox: number, oy: number, pad: number) => {
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.ellipse(246 + ox, 152 + oy, 195 + pad, 76 + pad * 0.7, -0.05, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(152 + ox, 108 + oy, 64 + pad * 0.7, 36 + pad * 0.6, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(402 + ox, 148 + oy, 48 + pad * 0.6, 44 + pad * 0.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    drawIsland('rgba(155, 242, 255, 0.75)', 0, 0, 10 + Math.sin(time * 2) * 1.2);
+    drawIsland('#f5dfa1', 0, 1, 4.5);
+    drawIsland('#1e8a38', 0, 3, 0);
+    const landG = ctx.createLinearGradient(0, 72, 0, 232);
+    landG.addColorStop(0, '#5ef06c');
+    landG.addColorStop(1, '#29b84a');
+    drawIsland(landG, 0, -1, -2);
+
+    ctx.fillStyle = '#5e2329';
+    ctx.beginPath();
+    ctx.ellipse(394, 150, 56, 44, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const volcG = ctx.createRadialGradient(394, 140, 6, 394, 148, 46);
+    volcG.addColorStop(0, '#b84232');
+    volcG.addColorStop(1, '#6e2321');
+    ctx.fillStyle = volcG;
+    ctx.beginPath();
+    ctx.ellipse(394, 146, 44, 34, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const trees = [
+      [108, 156], [122, 194], [190, 154], [202, 200], [268, 148],
+      [282, 104], [296, 178], [218, 92], [116, 128], [180, 126],
+    ];
+    for (const [tx, ty] of trees) {
+      const sway = Math.sin(time * 2.5 + tx) * 0.9;
+      drawContactShadow(ctx, tx, ty + 4, 5.5, 0.22);
+      drawRoundedRect(ctx, tx - 2, ty - 1, 4, 5.5, 1);
+      ctx.fillStyle = '#75411c';
+      ctx.fill();
+      ctx.fillStyle = '#188032';
+      ctx.beginPath();
+      ctx.arc(tx + sway * 0.4, ty - 5, 6.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#38d157';
+      ctx.beginPath();
+      ctx.arc(tx - 1 + sway * 0.7, ty - 6.5, 5.0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#8ef781';
+      ctx.beginPath();
+      ctx.arc(tx - 2 + sway, ty - 8.2, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
-  // Island layered silhouette
-  const drawIsland = (fill: string | CanvasGradient, ox: number, oy: number, pad: number) => {
-    ctx.fillStyle = fill;
-    ctx.beginPath();
-    ctx.ellipse(246 + ox, 152 + oy, 195 + pad, 76 + pad * 0.7, -0.05, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(152 + ox, 108 + oy, 64 + pad * 0.7, 36 + pad * 0.6, 0.1, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(402 + ox, 148 + oy, 48 + pad * 0.6, 44 + pad * 0.6, 0, 0, Math.PI * 2);
-    ctx.fill();
-  };
-
-  drawIsland('rgba(155, 242, 255, 0.75)', 0, 0, 10 + Math.sin(time * 2) * 1.2);
-  drawIsland('#f5dfa1', 0, 1, 4.5);
-  drawIsland('#1e8a38', 0, 3, 0);
-  const landG = ctx.createLinearGradient(0, 72, 0, 232);
-  landG.addColorStop(0, '#5ef06c');
-  landG.addColorStop(1, '#29b84a');
-  drawIsland(landG, 0, -1, -2);
-
-  // Volcano biome tint on east peak
-  ctx.fillStyle = '#5e2329';
-  ctx.beginPath();
-  ctx.ellipse(394, 150, 56, 44, 0, 0, Math.PI * 2);
-  ctx.fill();
-  const volcG = ctx.createRadialGradient(394, 140, 6, 394, 148, 46);
-  volcG.addColorStop(0, '#b84232');
-  volcG.addColorStop(1, '#6e2321');
-  ctx.fillStyle = volcG;
-  ctx.beginPath();
-  ctx.ellipse(394, 146, 44, 34, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Scenic swaying round trees
-  const trees = [
-    [108, 156], [122, 194], [190, 154], [202, 200], [268, 148],
-    [282, 104], [296, 178], [218, 92], [116, 128], [180, 126],
-  ];
-  for (const [tx, ty] of trees) {
-    const sway = Math.sin(time * 2.5 + tx) * 0.9;
-    drawContactShadow(ctx, tx, ty + 4, 5.5, 0.22);
-    drawRoundedRect(ctx, tx - 2, ty - 1, 4, 5.5, 1);
-    ctx.fillStyle = '#75411c';
-    ctx.fill();
-    ctx.fillStyle = '#188032';
-    ctx.beginPath();
-    ctx.arc(tx + sway * 0.4, ty - 5, 6.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#38d157';
-    ctx.beginPath();
-    ctx.arc(tx - 1 + sway * 0.7, ty - 6.5, 5.0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#8ef781';
-    ctx.beginPath();
-    ctx.arc(tx - 2 + sway, ty - 8.2, 2.2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Draw winding paths between unlocked nodes
-  const isNodeUnlocked = (nodeId: string): boolean => {
-    if (nodeId === '1-1') return true;
-    if (nodeId === '1-2') return !!save.cleared['1-1'];
-    if (nodeId === 'p-1') return !!save.secretCleared['1-2'];
-    if (nodeId === '1-3') return !!save.cleared['1-2'];
-    if (nodeId === '1-4') return !!save.cleared['1-3'];
-    if (nodeId === '1-5') return !!save.cleared['1-4'];
-    if (nodeId === '1-6') return !!save.cleared['1-5'];
-    if (nodeId === '1-7') return !!save.cleared['1-6'];
-    return false;
-  };
-
-  for (const node of WORLD_NODES) {
+  // Draw winding paths between nodes of this world
+  for (const node of nodes) {
     for (const edge of node.neighbors) {
-      const target = WORLD_NODES.find((n) => n.id === edge.targetId);
+      const target = nodes.find((n) => n.id === edge.targetId);
       if (!target) continue;
       if (node.id > target.id) continue;
-      const unlocked = isNodeUnlocked(node.id) && isNodeUnlocked(target.id);
+      const unlocked = isNodeUnlockedGlobal(node.id, save) && isNodeUnlockedGlobal(target.id, save);
       ctx.lineCap = 'round';
       if (unlocked) {
         ctx.strokeStyle = '#754e0a';
@@ -785,8 +1126,8 @@ export function drawOverworld(
         ctx.lineTo(target.x, target.y);
         ctx.stroke();
       }
-      ctx.strokeStyle = unlocked ? '#ffe899' : 'rgba(20, 68, 30, 0.45)';
-      ctx.lineWidth = unlocked ? 5.0 : 2.8;
+      ctx.strokeStyle = unlocked ? '#ffe899' : 'rgba(255, 255, 255, 0.35)';
+      ctx.lineWidth = unlocked ? 5.0 : 2.6;
       ctx.setLineDash(unlocked ? [] : [4, 4]);
       ctx.beginPath();
       ctx.moveTo(node.x, node.y);
@@ -797,9 +1138,10 @@ export function drawOverworld(
   }
 
   // Draw nodes
-  for (const node of WORLD_NODES) {
-    const unlocked = isNodeUnlocked(node.id);
+  for (const node of nodes) {
+    const unlocked = isNodeUnlockedGlobal(node.id, save);
     const cleared = !!save.cleared[node.id];
+    const hasSecretExit = ['1-2', '2-1', '3-2', '4-2'].includes(node.id);
     const isCurrent = node.id === currentNodeId;
     const pulse = isCurrent ? Math.sin(time * 7) * 1.6 : 0;
 
@@ -820,14 +1162,13 @@ export function drawOverworld(
       ctx.fillStyle = cleared ? '#36d956' : '#ff4d2e';
       ctx.fill();
       ctx.stroke();
-      // Flag pole & waving pennant
       ctx.strokeStyle = '#ffd93d';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(node.x, node.y - 30);
       ctx.lineTo(node.x, node.y - 39);
       ctx.stroke();
-      ctx.fillStyle = '#ff364a';
+      ctx.fillStyle = cleared ? '#36d956' : '#ff364a';
       ctx.beginPath();
       ctx.moveTo(node.x, node.y - 39);
       ctx.lineTo(node.x + 10, node.y - 36 + Math.sin(time * 6) * 1);
@@ -835,10 +1176,18 @@ export function drawOverworld(
       ctx.closePath();
       ctx.fill();
     } else if (node.type === 'palace') {
+      const pcol =
+        node.palaceColor === 'yellow'
+          ? { on: '#ffd93d', off: '#706233', edge: '#4f3500' }
+          : node.palaceColor === 'blue'
+          ? { on: '#33b5ff', off: '#33536b', edge: '#082542' }
+          : node.palaceColor === 'red'
+          ? { on: '#ff4757', off: '#6b3338', edge: '#42060e' }
+          : { on: '#2ee05a', off: '#4d6653', edge: '#0c3b16' };
       drawRoundedRect(ctx, node.x - 11, node.y - 16, 22, 17, 4);
-      ctx.fillStyle = unlocked ? '#2ee05a' : '#4d6653';
+      ctx.fillStyle = unlocked ? pcol.on : pcol.off;
       ctx.fill();
-      ctx.strokeStyle = '#0c3b16';
+      ctx.strokeStyle = pcol.edge;
       ctx.lineWidth = 1.1;
       ctx.stroke();
       ctx.font = '900 10px sans-serif';
@@ -855,26 +1204,29 @@ export function drawOverworld(
       ctx.fillStyle = '#ffd966';
       ctx.fillRect(node.x - 6, node.y - 10, 4, 4);
       ctx.fillRect(node.x + 2, node.y - 10, 4, 4);
+    } else if (node.type === 'star') {
+      ctx.font = '900 18px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffe066';
+      ctx.fillText('★', node.x, node.y - 8);
     }
 
-    // Current node glow halo
     if (isCurrent) {
-      ctx.fillStyle = 'rgba(255, 240, 120, 0.35)';
+      ctx.fillStyle = 'rgba(255, 240, 120, 0.38)';
       ctx.beginPath();
       ctx.arc(node.x, node.y, 13 + pulse, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Standard crisp SMW node marker
     const r = (isCurrent ? 8.5 : 6.8) + pulse * 0.4;
     ctx.beginPath();
     ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
     ctx.fillStyle = !unlocked
       ? '#6b7280'
-      : cleared
+      : cleared && (!hasSecretExit || save.secretCleared[node.id])
       ? '#ffd93d'
-      : node.levelId === '1-2' && !save.secretCleared['1-2']
-      ? '#ff4757'
+      : hasSecretExit && !save.secretCleared[node.id]
+      ? '#ff3d68'
       : '#ff5238';
     ctx.fill();
     ctx.strokeStyle = '#1c1218';
@@ -886,7 +1238,6 @@ export function drawOverworld(
     ctx.ellipse(node.x - 2, node.y - 2.6, 2.4, 1.3, -0.4, 0, Math.PI * 2);
     ctx.fill();
 
-    // Crisp stage code label
     if (unlocked) {
       ctx.font = '900 7.2px "Trebuchet MS", system-ui, sans-serif';
       ctx.textAlign = 'center';
@@ -904,7 +1255,7 @@ export function drawOverworld(
     const cx = ((i * 150 + time * 8) % (VIEW_W + 90)) - 45;
     const cy = 22 + (i % 2) * 212;
     ctx.save();
-    ctx.globalAlpha = 0.52;
+    ctx.globalAlpha = world.theme === 'dark_star' ? 0.2 : 0.45;
     drawFluffyCloud(ctx, cx, cy, 0.85, false);
     ctx.restore();
   }

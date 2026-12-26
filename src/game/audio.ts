@@ -10,6 +10,10 @@ type TrackId =
   | 'volcano'
   | 'castle'
   | 'palace'
+  | 'water'
+  | 'snow'
+  | 'sky'
+  | 'star_road'
   | 'star'
   | 'boss'
   | 'none';
@@ -213,6 +217,66 @@ const TRACKS: Record<Exclude<TrackId, 'none'>, TrackDef> = {
     bass: [
       'G2', null, 'D3', null, 'G2', null, 'B2', null, 'C3', null, 'G3', null, 'C3', null, 'E3', null,
       'A2', null, 'E3', null, 'D3', null, 'A2', null, 'G2', null, 'D3', null, 'G2', null, 'C3', null,
+    ],
+  },
+  water: {
+    tempo: 4.4,
+    leadWave: 'sine',
+    bassWave: 'triangle',
+    leadGain: 0.085,
+    bassGain: 0.055,
+    lead: [
+      'G4', 'B4', 'D5', 'E5', 'D5', null, 'B4', null, 'A4', 'C5', 'E5', 'F5', 'E5', null, 'C5', null,
+      'B4', 'D5', 'G5', 'F5', 'E5', 'D5', 'C5', 'B4', 'A4', null, 'D5', null, 'C5', null, null, null,
+    ],
+    bass: [
+      'G2', null, 'D3', null, 'G2', null, 'D3', null, 'A2', null, 'E3', null, 'A2', null, 'E3', null,
+      'G2', null, 'B2', null, 'C3', null, 'G2', null, 'D3', null, 'G2', null, 'C3', null, null, null,
+    ],
+  },
+  snow: {
+    tempo: 6.4,
+    leadWave: 'triangle',
+    bassWave: 'sine',
+    leadGain: 0.085,
+    bassGain: 0.06,
+    lead: [
+      'E5', null, 'G5', 'B5', 'A5', null, 'G5', 'E5', 'D5', null, 'Fs5', 'A5', 'G5', null, 'E5', null,
+      'C5', null, 'E5', 'G5', 'B5', null, 'A5', 'G5', 'Fs5', 'E5', 'D5', 'Fs5', 'E5', null, null, null,
+    ],
+    bass: [
+      'E3', null, 'B2', null, 'E3', null, 'B2', null, 'D3', null, 'A2', null, 'G2', null, 'B2', null,
+      'C3', null, 'G2', null, 'C3', null, 'G2', null, 'D3', null, 'B2', null, 'E3', null, null, null,
+    ],
+  },
+  sky: {
+    tempo: 8.0,
+    leadWave: 'square',
+    bassWave: 'triangle',
+    leadGain: 0.048,
+    bassGain: 0.065,
+    lead: [
+      'G5', 'E5', 'C5', 'G5', 'A5', null, 'G5', 'E5', 'F5', 'D5', 'B4', 'F5', 'G5', null, 'E5', null,
+      'C6', 'B5', 'A5', 'G5', 'F5', 'E5', 'D5', 'C5', 'D5', 'E5', 'F5', 'G5', 'E5', null, null, null,
+    ],
+    bass: [
+      'C3', null, 'G3', null, 'F3', null, 'C3', null, 'G2', null, 'D3', null, 'C3', null, 'G3', null,
+      'A2', null, 'E3', null, 'F3', null, 'C3', null, 'G2', null, 'D3', null, 'C3', null, null, null,
+    ],
+  },
+  star_road: {
+    tempo: 10.2,
+    leadWave: 'triangle',
+    bassWave: 'square',
+    leadGain: 0.085,
+    bassGain: 0.036,
+    lead: [
+      'C5', 'E5', 'G5', 'C6', 'B5', 'G5', 'E5', 'G5', 'A5', 'C6', 'E6', 'C6', 'B5', 'G5', 'D5', 'G5',
+      'F5', 'A5', 'C6', 'F5', 'E5', 'G5', 'C6', 'G5', 'D5', 'Fs5', 'A5', 'D6', 'G5', 'B5', 'D6', null,
+    ],
+    bass: [
+      'C3', null, 'G3', null, 'E3', null, 'G3', null, 'F3', null, 'C3', null, 'G3', null, 'D3', null,
+      'D3', null, 'A3', null, 'C3', null, 'G3', null, 'D3', null, 'A3', null, 'G3', null, 'B2', null,
     ],
   },
   star: {
@@ -460,6 +524,51 @@ export class RetroAudio {
         break;
       case 'reserve':
         this.tone(784, t, 0.08, 'triangle', 0.11, 1175);
+        break;
+      case 'pswitch':
+        [523, 659, 784, 1046, 1319].forEach((f, i) => this.tone(f, t + i * 0.04, 0.09, 'square', 0.075));
+        break;
+      case 'pswitch_tick':
+        this.tone(880, t, 0.035, 'square', 0.045);
+        break;
+      case 'door':
+        this.tone(190, t, 0.07, 'triangle', 0.1, 310);
+        this.tone(310, t + 0.06, 0.09, 'triangle', 0.09, 220);
+        break;
+      case 'pipe':
+        this.tone(420, t, 0.09, 'square', 0.07, 170);
+        this.tone(340, t + 0.09, 0.09, 'square', 0.07, 140);
+        this.tone(260, t + 0.18, 0.12, 'square', 0.07, 110);
+        break;
+      case 'noteblock':
+        this.tone(523, t, 0.07, 'triangle', 0.12, 784);
+        this.tone(784, t + 0.05, 0.1, 'triangle', 0.1, 1046);
+        break;
+      case 'dry_bones':
+        this.noise(t, 0.09, 0.07);
+        this.tone(360, t, 0.08, 'triangle', 0.08, 120);
+        break;
+      case 'bill':
+        this.noise(t, 0.11, 0.07);
+        this.tone(160, t, 0.14, 'sawtooth', 0.07, 65);
+        break;
+      case 'swim':
+        this.tone(310, t, 0.08, 'sine', 0.09, 520);
+        break;
+      case 'key':
+        [659, 784, 988, 1319, 1568].forEach((f, i) => this.tone(f, t + i * 0.055, 0.12, 'triangle', 0.11));
+        break;
+      case 'world_unlock':
+        [523, 659, 784, 1046, 784, 1046, 1319, 1568].forEach((f, i) =>
+          this.tone(f, t + i * 0.08, i === 7 ? 0.5 : 0.12, 'triangle', 0.12)
+        );
+        break;
+      case 'carry':
+        this.tone(420, t, 0.05, 'triangle', 0.08, 620);
+        break;
+      case 'cape_spin':
+        this.noise(t, 0.09, 0.06);
+        this.tone(380, t, 0.09, 'triangle', 0.08, 680);
         break;
       default:
         break;

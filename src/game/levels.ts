@@ -1,10 +1,12 @@
-import { Biome, DoorLink, EnemySpawn, LevelData, LevelGoal, TileId, WorldNode } from './types';
+import { buildExtraWorldLevel } from './levels_worlds';
+import { Biome, DoorLink, EnemySpawn, LevelData, LevelGoal, SaveData, TileId, WarpPipeLink, WorldId, WorldMapDef, WorldNode } from './types';
 
 function createBuilder(width: number, height: number) {
   const tiles = new Uint8Array(width * height);
   const enemies: EnemySpawn[] = [];
   const platforms: LevelData['platforms'] = [];
   const doors: DoorLink[] = [];
+  const pipes: WarpPipeLink[] = [];
 
   const set = (x: number, y: number, id: number) => {
     const xi = Math.floor(x);
@@ -57,9 +59,9 @@ function createBuilder(width: number, height: number) {
     }
   };
 
-  const pipe = (x: number, topY: number, bottomY: number, piranha = false) => {
-    set(x, topY, TileId.PipeTopL);
-    set(x + 1, topY, TileId.PipeTopR);
+  const pipe = (x: number, topY: number, bottomY: number, piranha = false, warp = false) => {
+    set(x, topY, warp ? TileId.WarpPipeTopL : TileId.PipeTopL);
+    set(x + 1, topY, warp ? TileId.WarpPipeTopR : TileId.PipeTopR);
     for (let y = topY + 1; y <= bottomY; y++) {
       set(x, y, TileId.PipeBodyL);
       set(x + 1, y, TileId.PipeBodyR);
@@ -108,6 +110,7 @@ function createBuilder(width: number, height: number) {
     enemies,
     platforms,
     doors,
+    pipes,
     set,
     get,
     fillRect,
@@ -121,6 +124,7 @@ function createBuilder(width: number, height: number) {
     addEnemy: (e: EnemySpawn) => enemies.push(e),
     addPlatform: (p: LevelData['platforms'][number]) => platforms.push(p),
     addDoor: (d: DoorLink) => doors.push(d),
+    addPipe: (p: WarpPipeLink) => pipes.push(p),
   };
 }
 
@@ -154,8 +158,14 @@ function buildStage1_1(): LevelData {
   b.addEnemy({ kind: 'shroom', x: 18, y: 13, dir: -1 });
   b.addEnemy({ kind: 'turtle_green', x: 25, y: 12, dir: -1 });
 
-  // Pipes & Dragon Coin #1
-  b.pipe(22, 12, 13, false);
+  // Pipes & Dragon Coin #1 — first pipe is a golden Warp Pipe to a Coin Heaven bonus deck!
+  b.pipe(22, 12, 13, false, true);
+  b.fillRect(19, 2, 11, 1, TileId.CloudTop);
+  b.fillRect(19, 5, 11, 1, TileId.CloudTop);
+  b.coinRow(20, 27, 4);
+  b.pipe(28, 3, 4, false, true);
+  b.addPipe({ x: 22, y: 12, targetX: 21.5, targetY: 3, dir: 'down', label: 'BÔNUS' });
+  b.addPipe({ x: 28, y: 3, targetX: 30, targetY: 12, dir: 'down', label: 'SAIR' });
   b.pipe(31, 11, 13, true);
   b.set(27, 8, TileId.DragonCoinTile);
   b.fillRect(26, 10, 3, 1, TileId.Platform);
@@ -218,6 +228,7 @@ function buildStage1_1(): LevelData {
 
   return {
     id: '1-1',
+    worldId: 1,
     code: '1-1',
     name: 'Colina Verde',
     biome: 'plains',
@@ -231,8 +242,9 @@ function buildStage1_1(): LevelData {
     enemies: b.enemies,
     platforms: b.platforms,
     doors: b.doors,
+    pipes: b.pipes,
     goal,
-    hint: 'Quebre blocos ? verdes para montar o Pip! Pule na fita do gol para vencer.',
+    hint: 'Desça no cano dourado (↓) para moedas bônus! Quebre ? verdes para montar o Pip.',
   };
 }
 
@@ -436,8 +448,10 @@ function buildStage1_3(): LevelData {
   b.set(61, 8, TileId.GreenSwitchBlock);
   b.set(62, 6, TileId.DragonCoinTile); // Dragon Coin #3
 
-  // Checkpoint!
+  // Checkpoint! + P-Switch & Blue Coins!
   b.set(66, 12, TileId.Checkpoint);
+  b.set(74, 13, TileId.PSwitch);
+  for (let x = 76; x <= 84; x++) b.set(x, 11, TileId.BlueCoinTile);
   b.addPlatform({ x: 68.5, y: 12, w: 3, endX: 70.5, endY: 12, speed: 1.6 });
 
   // Crystal pillar run
@@ -602,13 +616,17 @@ function buildStage1_5(): LevelData {
   b.addPlatform({ x: 38.5, y: 12, w: 3, endX: 40.5, endY: 9, speed: 1.4 });
   b.set(40, 6, TileId.DragonCoinTile); // Dragon Coin #2
 
-  // Upper haunted mezzanine
+  // Upper haunted mezzanine + Dry Bones & Secret shortcut Door!
   b.fillRect(46, 9, 14, 1, TileId.GhostFloor);
   b.addEnemy({ kind: 'boo', x: 52, y: 6 });
-  b.addEnemy({ kind: 'turtle_red', x: 54, y: 12 });
+  b.addEnemy({ kind: 'dry_bones', x: 54, y: 12 });
   b.set(50, 6, TileId.QuestionPower);
   b.set(57, 6, TileId.DragonCoinTile); // Dragon Coin #3
   b.set(45, 13, TileId.Spring);
+  b.set(48, 8, TileId.Door);
+  b.set(84, 13, TileId.Door);
+  b.addDoor({ x: 48, y: 8, targetX: 84, targetY: 12, label: 'ATALHO' });
+  b.addDoor({ x: 84, y: 13, targetX: 48, targetY: 7, label: 'VOLTAR' });
 
   // Checkpoint!
   b.set(66, 13, TileId.Checkpoint);
@@ -681,6 +699,8 @@ function buildStage1_6(): LevelData {
   b.coinArc(44, 50, 8, 2);
 
   b.fillRect(52, 12, 10, 1, TileId.BossBridge);
+  b.set(62, 12, TileId.DonutLift);
+  b.set(63, 12, TileId.DonutLift);
   b.addEnemy({ kind: 'spiky', x: 56, y: 11 });
   b.set(57, 8, TileId.QuestionPower);
   b.set(60, 7, TileId.DragonCoinTile); // Dragon Coin #2
@@ -752,7 +772,9 @@ function buildStage1_7(): LevelData {
   b.set(11, 9, TileId.QuestionCoin);
   b.addEnemy({ kind: 'thwomp', x: 17, y: 3.5 });
   b.coinRow(16, 19, 12);
-  b.addEnemy({ kind: 'shroom', x: 24, y: 12 });
+  b.addEnemy({ kind: 'dry_bones', x: 24, y: 11 });
+  b.set(21, 11, TileId.BillBlaster);
+  b.set(21, 12, TileId.CastleBrick);
   b.addEnemy({ kind: 'thwomp', x: 29, y: 3.5 });
   b.set(30, 8, TileId.DragonCoinTile); // Dragon Coin #1
   b.addEnemy({ kind: 'turtle_red', x: 38, y: 11 });
@@ -830,19 +852,17 @@ export function buildLevel(id: string): LevelData {
       return buildStage1_6();
     case '1-7':
       return buildStage1_7();
-    default:
-      return buildStage1_1();
+    default: {
+      const extra = buildExtraWorldLevel(id);
+      return extra ?? buildStage1_1();
+    }
   }
 }
 
-export const ALL_STAGE_IDS = ['1-1', '1-2', 'p-1', '1-3', '1-4', '1-5', '1-6', '1-7'];
-
-// =========================================================================
-// SMW-STYLE ISLAND OVERWORLD NODES
-// =========================================================================
-export const WORLD_NODES: WorldNode[] = [
+export const WORLD_1_NODES: WorldNode[] = [
   {
     id: '1-1',
+    worldId: 1,
     levelId: '1-1',
     code: '1-1',
     name: 'Colina Verde',
@@ -854,6 +874,7 @@ export const WORLD_NODES: WorldNode[] = [
   },
   {
     id: '1-2',
+    worldId: 1,
     levelId: '1-2',
     code: '1-2',
     name: 'Vale das Flores',
@@ -869,17 +890,20 @@ export const WORLD_NODES: WorldNode[] = [
   },
   {
     id: 'p-1',
+    worldId: 1,
     levelId: 'p-1',
     code: 'P-1',
     name: 'Palácio Verde',
     x: 152,
     y: 102,
     type: 'palace',
+    palaceColor: 'green',
     biome: 'palace',
     neighbors: [{ dir: 'down', targetId: '1-2', requires: 'always' }],
   },
   {
     id: '1-3',
+    worldId: 1,
     levelId: '1-3',
     code: '1-3',
     name: 'Gruta de Cristal',
@@ -894,6 +918,7 @@ export const WORLD_NODES: WorldNode[] = [
   },
   {
     id: '1-4',
+    worldId: 1,
     levelId: '1-4',
     code: '1-4',
     name: 'Bosque Dourado',
@@ -908,6 +933,7 @@ export const WORLD_NODES: WorldNode[] = [
   },
   {
     id: '1-5',
+    worldId: 1,
     levelId: '1-5',
     code: '1-5',
     name: 'Mansão Sombria',
@@ -922,6 +948,7 @@ export const WORLD_NODES: WorldNode[] = [
   },
   {
     id: '1-6',
+    worldId: 1,
     levelId: '1-6',
     code: '1-6',
     name: 'Picos de Brasa',
@@ -936,6 +963,7 @@ export const WORLD_NODES: WorldNode[] = [
   },
   {
     id: '1-7',
+    worldId: 1,
     levelId: '1-7',
     code: '1-7',
     name: 'Fortaleza de Ignis',
@@ -946,3 +974,336 @@ export const WORLD_NODES: WorldNode[] = [
     neighbors: [{ dir: 'left', targetId: '1-6', requires: 'always' }],
   },
 ];
+
+export const WORLD_2_NODES: WorldNode[] = [
+  {
+    id: '2-1',
+    worldId: 2,
+    levelId: '2-1',
+    code: '2-1',
+    name: 'Prado Donut',
+    x: 92,
+    y: 162,
+    type: 'stage',
+    biome: 'plains',
+    neighbors: [
+      { dir: 'up', targetId: 'p-2', requires: 'secret', fromLevel: '2-1' },
+      { dir: 'right', targetId: '2-2', requires: 'clear', fromLevel: '2-1' },
+    ],
+  },
+  {
+    id: 'p-2',
+    worldId: 2,
+    levelId: 'p-2',
+    code: 'P-2',
+    name: 'Palácio Amarelo',
+    x: 108,
+    y: 86,
+    type: 'palace',
+    palaceColor: 'yellow',
+    biome: 'palace',
+    neighbors: [{ dir: 'down', targetId: '2-1', requires: 'always' }],
+  },
+  {
+    id: '2-2',
+    worldId: 2,
+    levelId: '2-2',
+    code: '2-2',
+    name: 'Lagoa Cristal',
+    x: 178,
+    y: 192,
+    type: 'water',
+    biome: 'water',
+    neighbors: [
+      { dir: 'left', targetId: '2-1', requires: 'always' },
+      { dir: 'up', targetId: '2-3', requires: 'clear', fromLevel: '2-2' },
+    ],
+  },
+  {
+    id: '2-3',
+    worldId: 2,
+    levelId: '2-3',
+    code: '2-3',
+    name: 'Mansão Donut',
+    x: 244,
+    y: 106,
+    type: 'ghost',
+    biome: 'ghost',
+    neighbors: [
+      { dir: 'down', targetId: '2-2', requires: 'always' },
+      { dir: 'right', targetId: '2-4', requires: 'clear', fromLevel: '2-3' },
+    ],
+  },
+  {
+    id: '2-4',
+    worldId: 2,
+    levelId: '2-4',
+    code: '2-4',
+    name: 'Ponte Celeste',
+    x: 332,
+    y: 132,
+    type: 'bridge',
+    biome: 'sky',
+    neighbors: [
+      { dir: 'left', targetId: '2-3', requires: 'always' },
+      { dir: 'down', targetId: '2-5', requires: 'clear', fromLevel: '2-4' },
+    ],
+  },
+  {
+    id: '2-5',
+    worldId: 2,
+    levelId: '2-5',
+    code: '2-5',
+    name: 'Castelo do Mago',
+    x: 396,
+    y: 184,
+    type: 'castle',
+    biome: 'castle',
+    neighbors: [{ dir: 'up', targetId: '2-4', requires: 'always' }],
+  },
+];
+
+export const WORLD_3_NODES: WorldNode[] = [
+  {
+    id: '3-1',
+    worldId: 3,
+    levelId: '3-1',
+    code: '3-1',
+    name: 'Encosta Nevada',
+    x: 84,
+    y: 186,
+    type: 'snow',
+    biome: 'snow',
+    neighbors: [{ dir: 'right', targetId: '3-2', requires: 'clear', fromLevel: '3-1' }],
+  },
+  {
+    id: '3-2',
+    worldId: 3,
+    levelId: '3-2',
+    code: '3-2',
+    name: 'Caverna Glacial',
+    x: 168,
+    y: 158,
+    type: 'snow',
+    biome: 'snow',
+    neighbors: [
+      { dir: 'left', targetId: '3-1', requires: 'always' },
+      { dir: 'up', targetId: 'p-3', requires: 'secret', fromLevel: '3-2' },
+      { dir: 'right', targetId: '3-3', requires: 'clear', fromLevel: '3-2' },
+    ],
+  },
+  {
+    id: 'p-3',
+    worldId: 3,
+    levelId: 'p-3',
+    code: 'P-3',
+    name: 'Palácio Azul',
+    x: 174,
+    y: 84,
+    type: 'palace',
+    palaceColor: 'blue',
+    biome: 'palace',
+    neighbors: [{ dir: 'down', targetId: '3-2', requires: 'always' }],
+  },
+  {
+    id: '3-3',
+    worldId: 3,
+    levelId: '3-3',
+    code: '3-3',
+    name: 'Estratosfera',
+    x: 282,
+    y: 120,
+    type: 'stage',
+    biome: 'sky',
+    neighbors: [
+      { dir: 'left', targetId: '3-2', requires: 'always' },
+      { dir: 'right', targetId: '3-4', requires: 'clear', fromLevel: '3-3' },
+    ],
+  },
+  {
+    id: '3-4',
+    worldId: 3,
+    levelId: '3-4',
+    code: '3-4',
+    name: 'Cidadela Glacial',
+    x: 392,
+    y: 146,
+    type: 'castle',
+    biome: 'castle',
+    neighbors: [{ dir: 'left', targetId: '3-3', requires: 'always' }],
+  },
+];
+
+export const WORLD_4_NODES: WorldNode[] = [
+  {
+    id: '4-1',
+    worldId: 4,
+    levelId: '4-1',
+    code: '4-1',
+    name: 'Desfiladeiro Cinza',
+    x: 82,
+    y: 184,
+    type: 'bridge',
+    biome: 'volcano',
+    neighbors: [{ dir: 'right', targetId: '4-2', requires: 'clear', fromLevel: '4-1' }],
+  },
+  {
+    id: '4-2',
+    worldId: 4,
+    levelId: '4-2',
+    code: '4-2',
+    name: 'Labirinto Sombrio',
+    x: 168,
+    y: 148,
+    type: 'ghost',
+    biome: 'ghost',
+    neighbors: [
+      { dir: 'left', targetId: '4-1', requires: 'always' },
+      { dir: 'up', targetId: 'p-4', requires: 'secret', fromLevel: '4-2' },
+      { dir: 'right', targetId: '4-3', requires: 'clear', fromLevel: '4-2' },
+    ],
+  },
+  {
+    id: 'p-4',
+    worldId: 4,
+    levelId: 'p-4',
+    code: 'P-4',
+    name: 'Palácio Vermelho',
+    x: 168,
+    y: 80,
+    type: 'palace',
+    palaceColor: 'red',
+    biome: 'palace',
+    neighbors: [{ dir: 'down', targetId: '4-2', requires: 'always' }],
+  },
+  {
+    id: '4-3',
+    worldId: 4,
+    levelId: '4-3',
+    code: '4-3',
+    name: 'Estrada Estrela',
+    x: 288,
+    y: 122,
+    type: 'star',
+    biome: 'star_road',
+    neighbors: [
+      { dir: 'left', targetId: '4-2', requires: 'always' },
+      { dir: 'right', targetId: '4-4', requires: 'clear', fromLevel: '4-3' },
+    ],
+  },
+  {
+    id: '4-4',
+    worldId: 4,
+    levelId: '4-4',
+    code: '4-4',
+    name: 'Cidadela Final',
+    x: 398,
+    y: 158,
+    type: 'castle',
+    biome: 'castle',
+    neighbors: [{ dir: 'left', targetId: '4-3', requires: 'always' }],
+  },
+];
+
+export const WORLD_MAPS: WorldMapDef[] = [
+  {
+    id: 1,
+    code: 'M1',
+    name: 'Ilha dos Dinos',
+    subtitle: 'Colinas, Grutas & Fortaleza de Ignis',
+    theme: 'island',
+    accent: '#42e66b',
+    entryNodeId: '1-1',
+    nodes: WORLD_1_NODES,
+  },
+  {
+    id: 2,
+    code: 'M2',
+    name: 'Planície Donut',
+    subtitle: 'Lagoa Subaquática, Mansão & Mago',
+    theme: 'donut',
+    accent: '#ffd93d',
+    unlockBy: '1-7',
+    entryNodeId: '2-1',
+    nodes: WORLD_2_NODES,
+  },
+  {
+    id: 3,
+    code: 'M3',
+    name: 'Cúpula Celeste',
+    subtitle: 'Montanhas de Gelo & Reino das Nuvens',
+    theme: 'sky',
+    accent: '#5ce1ff',
+    unlockBy: '2-5',
+    entryNodeId: '3-1',
+    nodes: WORLD_3_NODES,
+  },
+  {
+    id: 4,
+    code: 'M4',
+    name: 'Estrada Estrela',
+    subtitle: 'Vale Sombrio & Cidadela Final',
+    theme: 'dark_star',
+    accent: '#ff70c8',
+    unlockBy: '3-4',
+    entryNodeId: '4-1',
+    nodes: WORLD_4_NODES,
+  },
+];
+
+export const WORLD_NODES: WorldNode[] = [
+  ...WORLD_1_NODES,
+  ...WORLD_2_NODES,
+  ...WORLD_3_NODES,
+  ...WORLD_4_NODES,
+];
+
+export const ALL_STAGE_IDS = WORLD_NODES.map((n) => n.levelId ?? n.id);
+
+export function getWorldMap(id: WorldId): WorldMapDef {
+  return WORLD_MAPS.find((w) => w.id === id) ?? WORLD_MAPS[0];
+}
+
+export function findWorldNode(nodeId: string): WorldNode {
+  return WORLD_NODES.find((n) => n.id === nodeId) ?? WORLD_1_NODES[0];
+}
+
+export function isWorldUnlocked(worldId: WorldId, save: SaveData): boolean {
+  const def = getWorldMap(worldId);
+  if (!def.unlockBy) return true;
+  return !!save.cleared[def.unlockBy];
+}
+
+export function isNodeUnlockedGlobal(nodeId: string, save: SaveData): boolean {
+  switch (nodeId) {
+    // World 1
+    case '1-1': return true;
+    case '1-2': return !!save.cleared['1-1'];
+    case 'p-1': return !!save.secretCleared['1-2'];
+    case '1-3': return !!save.cleared['1-2'];
+    case '1-4': return !!save.cleared['1-3'];
+    case '1-5': return !!save.cleared['1-4'];
+    case '1-6': return !!save.cleared['1-5'];
+    case '1-7': return !!save.cleared['1-6'];
+    // World 2
+    case '2-1': return isWorldUnlocked(2, save);
+    case 'p-2': return !!save.secretCleared['2-1'];
+    case '2-2': return !!save.cleared['2-1'];
+    case '2-3': return !!save.cleared['2-2'];
+    case '2-4': return !!save.cleared['2-3'];
+    case '2-5': return !!save.cleared['2-4'];
+    // World 3
+    case '3-1': return isWorldUnlocked(3, save);
+    case '3-2': return !!save.cleared['3-1'];
+    case 'p-3': return !!save.secretCleared['3-2'];
+    case '3-3': return !!save.cleared['3-2'];
+    case '3-4': return !!save.cleared['3-3'];
+    // World 4
+    case '4-1': return isWorldUnlocked(4, save);
+    case '4-2': return !!save.cleared['4-1'];
+    case 'p-4': return !!save.secretCleared['4-2'];
+    case '4-3': return !!save.cleared['4-2'];
+    case '4-4': return !!save.cleared['4-3'];
+    default: return false;
+  }
+}
